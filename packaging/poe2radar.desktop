@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=POE2Radar
+Comment=Map/radar overlay for Path of Exile 2 (Wine/Proton)
+Exec=POE2Radar.Overlay
+Icon=poe2radar
+Terminal=true
+Categories=Game;

@@ -22,7 +22,7 @@ public sealed record IconDef(string Name, float VbX, float VbY, float VbW, float
 public static class IconLibrary
 {
     /// <summary>Resource directory: an "icons" folder next to the executable (sibling of "config").</summary>
-    public static string Directory { get; } = Path.Combine(AppContext.BaseDirectory, "icons");
+    public static string Directory { get; } = Path.Combine(Path.GetDirectoryName(Config.RadarSettings.ConfigDirectory.TrimEnd('/', '\\')) ?? AppContext.BaseDirectory, "icons");
 
     private static readonly Lazy<(IReadOnlyList<IconDef> Ordered, IReadOnlyDictionary<string, IconDef> Map)> _lib =
         new(Load);
