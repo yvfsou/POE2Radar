@@ -4,7 +4,9 @@ using Vortice.DCommon;
 using Vortice.Direct2D1;
 using Vortice.DXGI;
 using Vortice.Mathematics;
+#if !LINUX
 using Vortice.WIC;
+#endif
 
 namespace POE2Radar.Overlay;
 
@@ -35,7 +37,9 @@ public sealed class AtlasIconCache : IDisposable
     {
         try
         {
+#if !LINUX
             using var factory = new IWICImagingFactory();
+#endif
             var asm = Assembly.GetExecutingAssembly();
             const string marker = ".AtlasIcons.";
             foreach (var res in asm.GetManifestResourceNames())
@@ -45,7 +49,11 @@ public sealed class AtlasIconCache : IDisposable
                 var basename = res[(idx + marker.Length)..^4]; // strip the trailing ".png"
                 using var s = asm.GetManifestResourceStream(res);
                 if (s == null) continue;
+#if LINUX
+                if (DecodePngSkia(s) is { } d) _decoded[basename] = d;
+#else
                 if (DecodePng(factory, s) is { } d) _decoded[basename] = d;
+#endif
             }
         }
         catch (Exception ex)
@@ -54,6 +62,19 @@ public sealed class AtlasIconCache : IDisposable
         }
     }
 
+#if LINUX
+    /// <summary>PNG → premultiplied BGRA via Skia (the Windows build uses WIC).</summary>
+    private static Decoded? DecodePngSkia(Stream s)
+    {
+        try
+        {
+            using var bmp = SkiaSharp.SKBitmap.Decode(s, new SkiaSharp.SKImageInfo(0, 0, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul));
+            if (bmp == null || bmp.Width <= 0 || bmp.Height <= 0 || bmp.Width > 4096 || bmp.Height > 4096) return null;
+            return new Decoded(bmp.Bytes, bmp.Width, bmp.Height);
+        }
+        catch { return null; }
+    }
+#else
     private static Decoded? DecodePng(IWICImagingFactory factory, Stream s)
     {
         try
@@ -81,6 +102,8 @@ public sealed class AtlasIconCache : IDisposable
 
     /// <summary>The icon bitmap for a content asset basename, materialized on the given render target and
     /// cached (incl. a negative cache for missing/failed icons). Null when the basename has no PNG.</summary>
+#endif
+
     public ID2D1Bitmap? Get(ID2D1RenderTarget rt, string? basename)
     {
         if (string.IsNullOrEmpty(basename)) return null;

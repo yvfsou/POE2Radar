@@ -1,3 +1,4 @@
+#if !LINUX
 using System.Runtime.InteropServices;
 using POE2Radar.Overlay.Native;
 using Vortice.DCommon;
@@ -316,6 +317,14 @@ public sealed class OverlayWindow : IDisposable
         OverlayNative.SetWindowLongPtrW(_hwnd, OverlayNative.GWL_EXSTYLE, (nint)ex);
     }
 
+    /// <summary>Screen → overlay-client coordinates.</summary>
+    public (int X, int Y) ScreenToClient(int sx, int sy)
+    {
+        var p = new OverlayNative.POINT { X = sx, Y = sy };
+        OverlayNative.ScreenToClient(_hwnd, ref p);
+        return (p.X, p.Y);
+    }
+
     public bool PumpMessages()
     {
         while (OverlayNative.PeekMessageW(out var msg, 0, 0, 0, OverlayNative.PM_REMOVE))
@@ -366,3 +375,4 @@ public sealed class OverlayWindow : IDisposable
         }
     }
 }
+#endif

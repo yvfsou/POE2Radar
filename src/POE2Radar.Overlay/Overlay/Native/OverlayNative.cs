@@ -1,3 +1,4 @@
+#if !LINUX
 using System.Runtime.InteropServices;
 
 namespace POE2Radar.Overlay.Native;
@@ -319,3 +320,4 @@ internal static partial class OverlayNative
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(nint hWnd);
 }
+#endif

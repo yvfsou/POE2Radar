@@ -1,3 +1,4 @@
+#if !LINUX
 using System.Runtime.InteropServices;
 
 namespace POE2Radar.Overlay.Input;
@@ -61,3 +62,4 @@ internal static class SendInputNative
         return sent == 2;
     }
 }
+#endif
