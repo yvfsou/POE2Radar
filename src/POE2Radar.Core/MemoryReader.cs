@@ -179,7 +179,15 @@ public sealed class MemoryReader
             return false;
         }
 
-        var status = NativeMethods.NtReadVirtualMemory(_process.Handle, address, buffer, size, out bytesRead);
+        int status;
+        if (OperatingSystem.IsLinux())
+        {
+            var n = LinuxNative.ReadProcessMemory(_process.ProcessId, address, buffer, size);
+            bytesRead = n > 0 ? (nuint)n : 0;
+            status = n < 0 ? -1 : 0;
+        }
+        else
+            status = NativeMethods.NtReadVirtualMemory(_process.Handle, address, buffer, size, out bytesRead);
         Interlocked.Increment(ref _readCount);
         if (status == 0 && bytesRead == size)
         {
