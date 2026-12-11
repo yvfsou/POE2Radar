@@ -11,19 +11,30 @@ if (pidIndex >= 0 && (pidIndex + 1 == args.Length || !int.TryParse(args[pidIndex
     return 1;
 }
 
-using var process = pidIndex < 0 ? ProcessHandle.AttachToPoE() : ProcessHandle.AttachToProcess(int.Parse(args[pidIndex + 1]));
-if (process is null)
+// Wait for the game instead of exiting, so a double-clicked launcher (terminal closes on exit) keeps running.
+ProcessHandle? process = null;
+var waitedMsg = false;
+while (process is null)
 {
-    Console.Error.WriteLine("PoE2 not running (no matching process found).");
-    return 1;
+    try { process = pidIndex < 0 ? ProcessHandle.AttachToPoE() : ProcessHandle.AttachToProcess(int.Parse(args[pidIndex + 1])); }
+    catch (Exception ex) when (pidIndex < 0) { Console.Error.WriteLine($"Attach failed: {ex.Message}"); }
+    if (process is not null) break;
+    if (!waitedMsg) { Console.WriteLine("Waiting for PoE2 to start..."); waitedMsg = true; }
+    Thread.Sleep(2000);
 }
+using var _processGuard = process;
 Console.WriteLine($"Attached to {process.ProcessName} (PID {process.ProcessId})");
 
 var reader = new MemoryReader(process);
 
-var slot = Bootstrap.ResolveGameStateSlot(process, reader);
-if (slot == 0)
-    return 2;
+nint slot = 0;
+for (var attempt = 0; slot == 0; attempt++)
+{
+    slot = Bootstrap.ResolveGameStateSlot(process, reader);
+    if (slot != 0) break;
+    Console.WriteLine("Waiting until you are in a zone (not login/character select)... retrying in 5s");
+    Thread.Sleep(5000);
+}
 
 Console.WriteLine();
 Console.WriteLine("Radar running. Open the in-game map to see terrain + entities.");
