@@ -16,29 +16,58 @@ quality-of-life feature.
   projected player-centered onto the game's map.
 - **Entity radar** — alive enemies (red), NPCs, chests, area transitions, other players, and
   **POIs** (anything the game flags with a minimap icon) shown with a ring. Optional world-space
-  **HP bars** over monsters.
+  **HP bars** over monsters. Enable **Distant entities** in Settings to experiment with the
+  sleeping entity map for far monsters, chests and Abyss markers.
+  **Remember Abyss markers** retains observed locations and completion for the current area.
 - **Tile landmarks** — static features pulled from terrain tile data (boss arenas, area
   transitions, …), shown the moment you enter an area, with community-curated friendly names.
-- **Atlas overlay** — on the open Atlas, highlights and labels nodes by content/map type, draws
-  off-screen arrows to tracked maps, and auto-routes: shortest-hop route lines from where you are
-  to every tracked tile, with hop counts. Track boss tiers (Deadly, Twinned, …), special maps
-  (Citadels, Towers, Unique maps), and any content type; biome-coloured borders on tracked labels.
+  Optional **Room landmarks** uses AreaGraph room geometry for additional campaign targets.
+  **Community landmarks** adds area-scoped tile aliases and live entity targets, with optional
+  auto-selection on area entry. **Partial navigation routes** guide to the nearest reachable cell.
+  Static markers snap to nearby walkable terrain, confirmed room targets take precedence over
+  decorative alternatives, and objective markers update as their matching live entities are discovered or completed.
+- **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
+  Conquerors castles, usable Recruitment Outposts and the player hideout. Routes start from
+  accessible maps. Castle and outpost matches use live area codes and state. Batched reads and
+  bounded canvas scans reduce memory-read load during Atlas panning.
+- **Currency Exchange** — shows stock and a whole-lot fill estimate in the game's
+  **I Want / I Have** order. Empty reverse markets are supported.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
-  tag, including revealing what **unidentified uniques** are. Filter by category and value floor.
-- **League reward values** — see what a reward is worth before you commit: value chips on every
-  **Ritual** tribute-shop tile, a **Runeshape monolith's** best reward and rune count shown on the
-  map *before* you open it, and prices on the **Runeforge** (Runeshape Combinations) panel.
-- **Monster threat detection** — flags dangerous rare/magic monster mods and auras.
+  tag, including revealing what **unidentified uniques** are. Unique variants use their base type
+  when available; thin supply is flagged with `?`. Filter by category and value floor. Optional
+  **Gear inspection** shows item level, socket count and explicit-mod count for hovered gear.
+  The Item Value tab also offers optional vendor/stash highlights, local rare gear build-fit
+  hints, and currency-relative colors. Traditional Chinese item names match English market entries.
+  Optional **Stash & Inventory Value** shows per-stack estimated value, totals and top items for
+  the visible open stash tab and backpack. Partial scans are indicated in the panel.
+- **League reward values** — prices Ritual rewards, War Spoils and War Provisions by stack total,
+  including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
+  uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
+  saved settings are respected. Unresolved anchors produce no recipe predictions.
+- **Expedition planner** — enable the Expedition dashboard tab before placing explosives. Search for
+  a route across runic markers, chests, remnants, Logbook caves/bosses and priced monoliths, using
+  the detected explosive count and placement geometry. Select the remnant hazards your build must
+  avoid. The overlay draws the resulting numbered suggestions and blast circles for manual placement.
+  F5 calculates a route during an eligible encounter (configurable in the Expedition tab).
+- **Battlefield advisor** — enable in Settings for experimental Conquerors placement suggestions
+  based on troop traits and enemy resistances. The overlay displays suggested front/back lanes and
+  siege reservation. Troop placement is performed manually in game.
+- **Monster threat detection** — flags dangerous rare/magic monster mods and auras. Combine
+  multiple mod terms with `+` (all required) and commas (any alternative). The Rules tab also has
+  a visual AND/OR builder with searchable English names.
 - **Navigation** — pick any landmark, POI, or entity as a destination and the overlay draws a
   smoothed A* route to it: on the in-game map when it's open, or as waypoints on the world ground
   when it's closed. Multi-select (each route its own color). Auto-nav patterns (e.g. the expedition
   encounter) re-acquire their target automatically in each new zone.
+  Optional **Campaign Auto-Radar** selects routes to exits, bosses, waypoints, checkpoints,
+  quest rewards and league mechanics by category. Configure it in the navigation widget or the
+  dashboard. F7 pauses automatic route selection for the current instance; toggle Auto-Radar to resume.
 - **Customizable icons & display rules** — per-rule icon shape/color/size/opacity, editable live in
   the dashboard; drop your own `*.svg` into the `icons/` folder next to the exe to add or override
-  any icon.
-- **Auto-flask** (opt-in input) — presses the life/mana flask key below a Life, Energy Shield, or
-  mana threshold (selectable). Hard-gated: only when PoE2 is the foreground window, with cooldowns
-  and an **F8 kill-switch**.
+  any icon. Normal and magic chest icons have optional individual styles.
+- **Auto-flask** defaults to on for normal launches. It presses the life or mana flask key below the
+  configured threshold while PoE2 is in the foreground and respects each flask's cooldown. **F8**
+  toggles it and saves your choice. Launch with `--no-input` for a read-only session.
 - **Web dashboard** (`http://localhost:7777`, or **F12** in-game) — a local control panel: a
   searchable list of every entity/landmark you can click to navigate to, plus settings tabs (radar
   display + icon styling, monster HP bars, atlas tracking, loot-value pricing/league, monster-mod
@@ -85,11 +114,14 @@ Three projects:
 - `src/POE2Radar.Core` — memory plumbing (`OpenProcess` + `ReadProcessMemory`), the PoE2 offset
   table (`Game/Poe2Offsets.cs`), and the live read layer (`Game/Poe2Live.cs`).
 - `src/POE2Radar.Overlay` — the radar `.exe`: attaches, AOB-resolves the game roots, runs the tick
-  loop, renders the Direct2D overlay, serves the API, and (opt-in) drives auto-flask input.
+  loop, renders the Direct2D overlay, serves the API, and handles auto-flask input.
 - `src/POE2Radar.Research` — dev-time offset discovery/validation tools (AOB scan, HP value-scan,
   entity/tile/UI probes, an area-change watcher). Never linked into the overlay binary.
 
 ## Offsets & patches
+
+See the [patch notes](docs/poe2-1.0-recovery.md) for Steam build `27464856`, including live
+Atlas, exchange and hover checks, plus the original launch recovery procedure.
 
 PoE2 memory offsets drift with game patches. Validated offsets live in `Game/Poe2Offsets.cs`
 (each marked `✓` when confirmed live). After a patch that breaks reads, use the `POE2Radar.Research`
@@ -100,6 +132,12 @@ probes to re-discover them. There is no live oracle for PoE2, so validation is v
 Memory-layout research and the AOB approach draw heavily on the open-source **GameHelper2** project
 (its `GameOffsets` were the starting reference for PoE2's struct shapes). GameHelper2 is not
 redistributed here; only independently re-validated offset values are recorded in this repo.
+
+Community contributions include davidgao93's [Expedition planner](https://github.com/Sikaka/POE2Radar/pull/27),
+[Atlas performance, shrine, Expedition and stash valuation improvements](https://github.com/Sikaka/POE2Radar/pull/30),
+Sunkyoku's [radar target catalog](https://github.com/Sikaka/POE2Radar/pull/15),
+[mod rule builder](https://github.com/Sikaka/POE2Radar/pull/16) and [item highlights](https://github.com/Sikaka/POE2Radar/pull/17),
+and xmrea / shanhq96's [Abyss, pricing and rare gear improvements](https://github.com/Sikaka/POE2Radar/pull/25).
 
 ## License
 

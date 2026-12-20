@@ -11,15 +11,19 @@ namespace POE2Radar.Overlay;
 /// <see cref="MatchKey"/> (landmark path or entity metadata) is what auto-nav patterns match against;
 /// <see cref="Grid"/> is the A* goal cell.
 /// </summary>
-public readonly record struct NavTarget(string Id, string Name, NumVec2 Grid, string MatchKey, bool IsEntity, bool AutoPath = false);
+public readonly record struct NavTarget(string Id, string Name, NumVec2 Grid, string MatchKey, bool IsEntity, bool AutoPath = false,
+    bool IsUniqueBoss = false, bool IsTransitionEntity = false, bool IsChest = false, bool IsCommunity = false,
+    bool UserDefined = false, string? CanonicalName = null, bool AutoEligible = true);
 
 /// <summary>One legend row: a navigation target, the selection-order color slot it draws in (0..7, or
 /// -1 when unselected), and whether it is currently selected (its own A* route is drawn).</summary>
 public readonly record struct LegendEntry(NavTarget Target, int ColorSlot, bool IsSelected);
+public sealed record CampaignMapMarkers(IReadOnlyDictionary<uint, string> Labels, IReadOnlySet<uint> SuppressedDuplicates);
 
 /// <summary>One selected target's smoothed A* route: the selection-order color slot (0..7) used to pick
 /// its draw/legend color and the smoothed grid-cell waypoints. Empty <see cref="Points"/> = no path.</summary>
 public readonly record struct SelectedPath(int ColorSlot, IReadOnlyList<(int x, int y)> Points);
+public readonly record struct ItemSlotHighlight(nint Element, nint Item, float X, float Y, float W, float H, string Badge, string Color);
 
 /// <summary>A monster HP bar to draw, with everything expensive already decided at world rate: the style
 /// (width + packed 0xAARRGGBB fill/border colors) was resolved once when the entity set was built; only
@@ -35,7 +39,7 @@ public readonly record struct HpBarTarget(Vector3 World, float Frac, float Width
 /// <summary><see cref="ShowName"/> = draw the resolved item NAME above the value (with a backing panel) —
 /// used for UNIDENTIFIED uniques, whose name the game hides. When false (identified uniques, runes,
 /// essences, currency…) only the value is drawn in a compact chip. <see cref="Highlight"/> adds a border.</summary>
-public readonly record struct ItemLabel(Vector3 World, string Name, string Value, bool Highlight, bool ShowName);
+public readonly record struct ItemLabel(Vector3 World, string Name, string Value, bool Highlight, bool ShowName, uint Color = 0);
 
 /// <summary>One atlas node to highlight. <see cref="X"/>/<see cref="Y"/> are the node's canvas-space
 /// RelativePos; the renderer projects them to screen via the atlas transform (scale + offset).</summary>
@@ -73,26 +77,26 @@ public readonly record struct RitualLabel(float X, float Y, float W, float H, st
 /// draws <see cref="Value"/> just past the right edge, with a border when <see cref="Highlight"/>. The match
 /// is made at world rate (the tag's text == the item name == the price key); the rect is re-read every
 /// render frame so the chip tracks the tag as the player moves.</summary>
-public readonly record struct LootTagLabel(float X, float Y, float W, float H, string Value, bool Highlight);
+public readonly record struct LootTagLabel(float X, float Y, float W, float H, string Value, bool Highlight, uint Color = 0);
 
 /// <summary>The hover price bar for the item under the cursor (inventory/stash/vendor). <see cref="X"/>..<see
 /// cref="H"/> is the game tooltip's content box; the renderer draws a single-line styled bar aligned to its
 /// width, just below its bottom edge (snapping above the top when near the screen bottom). <see cref="Text"/>
 /// is the value (stacks include the "(N × unit)" breakdown). Border/emphasis when <see cref="Highlight"/>.</summary>
-public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight);
+public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight, uint Color = 0);
 
 /// <summary>One row of the Currency Exchange order-book ladder, aggregated at world rate in RadarApp.
 /// <see cref="Ratio"/> is Get/Give for the row; <see cref="Stock"/> is its listed count; <see cref="CumStock"/>
 /// is the running cumulative listed count down the ladder; <see cref="Recommended"/> marks the best (first)
 /// row of its side (drawn highlighted). Carried in <see cref="RenderContext"/> so the renderer just draws it.</summary>
-// One ladder tier: Ratio (normalized want-per-have), Stock/CumStock in SELL units (have-currency), and the
+// One ladder tier: Ratio (normalized want-per-have), Stock/CumStock in the listed currency (want on the available side), and the
 // tier order's raw integer Give/Get amounts (for "clean lot" whole-number listing suggestions).
 public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStock, bool Recommended, long Give = 0, long Get = 0);
 
 /// <summary>One reward a runeshape monolith will offer (computed BEFORE the panel is opened, from the
 /// device→station read + offline catalog). <see cref="Ex"/> is the priced full-stack value in Exalted
 /// (0 = unpriced); <see cref="Runes"/> is the rune pattern (for tooltips/detail).</summary>
-public readonly record struct MonolithReward(string Name, int Count, double Ex, int Size, string Runes);
+public readonly record struct MonolithReward(string Name, int Count, double Ex, int Size, string Runes, uint Color = 0);
 
 /// <summary>A runeshape monolith to mark on the map. <see cref="Grid"/> is the device's grid position
 /// (projected like an entity dot / landmark); <see cref="Holes"/> is N (the slot count, drawn as a badge);
@@ -102,6 +106,33 @@ public readonly record struct MonolithReward(string Name, int Count, double Ex, 
 public sealed record MonolithMarker(
     NumVec2 Grid, int Holes, bool IsUnique, bool Collected, string AnchorName,
     double BestEx, string BestName, uint Color, IReadOnlyList<MonolithReward> Rewards);
+
+/// <summary>One planned explosive step for the Expedition overlay (strictly placement &amp; pathing).</summary>
+public readonly record struct ExpeditionStepMark(int Index, NumVec2 Grid, Vector3 World, bool PlacedNear);
+
+/// <summary>One dangerous/bricking remnant to mark with a red X so the user sees why the explosive path curves around it.</summary>
+public readonly record struct ExpeditionWarningMark(NumVec2 Grid, Vector3 World, string Reason);
+
+/// <summary>Immutable per-frame Expedition overlay payload: strictly explosive placement circles, connecting path,
+/// numbered markers, and red X warning markers on avoided remnants (no in-game settings/score UI).</summary>
+public sealed record ExpeditionOverlayData(
+    NumVec2 DetonatorGrid,
+    Vector3 DetonatorWorld,
+    float RadiusGrid,
+    float RadiusWorld,
+    IReadOnlyList<ExpeditionStepMark> PlannedSteps,
+    IReadOnlyList<Vector3> PlacedExplosives,
+    IReadOnlyList<ExpeditionWarningMark> Warnings,
+    bool ShowPlannedCircles,
+    bool ShowPlacedCircles,
+    bool MergeCircles,
+    bool ShowPathInWorld,
+    bool ShowPathOnMap,
+    bool ShowWarnings,
+    string PlannedCircleColor,
+    string PlacedCircleColor,
+    string WorldPathColor,
+    string MapPathColor);
 
 /// <summary>What the PoE2 renderer needs each frame. Built fresh by <see cref="RadarApp"/>.</summary>
 public sealed record RenderContext(
@@ -232,4 +263,12 @@ public sealed record RenderContext(
     string? ExchangeFillNote = null,   // the recommended-sale-ratio headline for that quantity
     float ExchangePanelX = 0f,         // exchange-window screen rect top-left (pin anchor; 0 = default corner)
     float ExchangePanelY = 0f,
-    bool ExchangeCollapsed = false);   // card shrunk to a small "expand" tab
+    bool ExchangeCollapsed = false,
+    BattlefieldAdvisor.Plan? BattlefieldPlan = null, // read-only Conquerors placement suggestions
+    // ── Classic Expedition explosive placement & pathing overlay (strictly circles, path, and red X warnings). ──
+    ExpeditionOverlayData? Expedition = null,
+    IReadOnlyList<ItemSlotHighlight>? ItemHighlights = null,
+    AutoRadarSettings? AutoRadar = null,
+    CampaignMapMarkers? CampaignMarkers = null,
+    POE2Radar.Overlay.Items.StashValueSnapshot? StashValue = null,
+    StashValueSettings? StashValueConfig = null);

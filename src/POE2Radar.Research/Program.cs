@@ -34,6 +34,10 @@ if (HasFlag(args, "--aob"))
 if (HasFlag(args, "--verify-fields"))
     return POE2Radar.Research.RecoveryVerify.Run(process, reader);
 
+if (HasFlag(args, "--verify-new-offsets"))
+    return LiveFeatureCheck.Run(process, reader, HasFlag(args, "--sample-distant"),
+        HasFlag(args, "--sample-expedition"), HasFlag(args, "--sample-ui-items"), HasFlag(args, "--sample-community"));
+
 if (HasFlag(args, "--smoke"))
     return RecoveryVerify.Smoke(process, reader, HasFlag(args, "--core-only"));
 
@@ -272,14 +276,24 @@ if (HasFlag(args, "--pagediff"))
 if (HasFlag(args, "--atlas-live"))
 {
     // Exercise the real Core reader (dynamic locator, no hardcoded addresses) — what the overlay/API use.
-    var (_, _, aiAnchor, _) = ResolveChain(process, reader);
-    Console.WriteLine($"anchor (AreaInstance) = 0x{aiAnchor:X}");
+    var (_, atlasState, aiAnchor, _) = ResolveChain(process, reader);
     var sw = System.Diagnostics.Stopwatch.StartNew();
     var atlas = new Poe2Atlas(reader);
-    var data = atlas.Read(aiAnchor);                 // kicks off the background scan
-    while (!data.Located && data.Note.Contains("Scanning") && sw.Elapsed.TotalSeconds < 180)
-    { Thread.Sleep(1000); Console.Write($"\r  {data.Note}  ({sw.Elapsed.TotalSeconds:F0}s)   "); data = atlas.Read(aiAnchor); }
-    Console.WriteLine();
+    var liveNodes = atlas.ReadNodes(atlasState);
+    for (int retry = 0; liveNodes.Count > 0 && !atlas.AllTagsResolved && retry < 32; retry++)
+        liveNodes = atlas.ReadNodes(atlasState);
+    var data = atlas.Read(aiAnchor, liveNodes);
+    foreach (var m in data.Catalog.Where(m => m.Kind is "Castle" or "Citadel"))
+    {
+        var hits = liveNodes.Where(n => n.MapCode == m.Code).Select(n => n.Grid.ToString()).ToArray();
+        Console.WriteLine($"{m.Code,-36} {m.Name,-26} loaded={hits.Length} {string.Join(" ", hits)}");
+    }
+    var outposts = liveNodes.Where(n => n.MapCode == Poe2Atlas.RecruitmentOutpostCode).ToArray();
+    Console.WriteLine($"Recruitment Outposts: {outposts.Length} loaded, {outposts.Count(n => n.Kind == Poe2Atlas.UsableOutpostKind)} usable");
+    foreach (var n in outposts)
+        Console.WriteLine($"  {n.Grid} state={n.State} accessible={n.Accessible} completed={n.Completed} kind={n.Kind}");
+    var hideouts = liveNodes.Where(n => n.MapCode == Poe2Atlas.PlayerHideoutCode).ToArray();
+    Console.WriteLine($"Player Atlas hideouts: {hideouts.Length} loaded {string.Join(" ", hideouts.Select(n => n.Grid))}");
     sw.Stop();
     Console.WriteLine($"Poe2Atlas.Read() in {sw.ElapsedMilliseconds} ms: located={data.Located} catalog@0x{data.CatalogAddr:X} count={data.CatalogCount} region={data.Region.Count}  note='{data.Note}'");
     foreach (var m in data.Catalog.Take(8)) Console.WriteLine($"  [{m.Id,3}] {m.Code,-28} name='{m.Name}'  parsed=0x{m.ParsedObj:X}");
@@ -462,6 +476,7 @@ Console.WriteLine("  --serverdata               dump ServerData (AreaInstance+0x
 Console.WriteLine("  --league [--needle <str>]  find the league-name string (HC/SC) in ServerData for price auto-detect");
 Console.WriteLine("  --recover [--deep | --root-only]  search for the game state and recover the in-zone chain");
 Console.WriteLine("  --smoke [--core-only]      check radar data; core-only gates on player, entities and map projection");
+Console.WriteLine("  --verify-new-offsets [--sample-distant]  validate room, sleeping-map, item and league readers; optionally sample distant markers for up to 8 seconds");
 Console.WriteLine("  --wait-area [--secs N]     wait for the local-player chain in this game process");
 Console.WriteLine("  --monitor-areas [--secs N] log core checks on area changes while playing");
 Console.WriteLine("  --map-probe                report the map candidates, geometry, and projection");
@@ -1000,6 +1015,9 @@ static int RunItemDump(MemoryReader reader, nint item)
 
     var comps = ComponentNamesAndAddrs(reader, item);
     Console.WriteLine($"  components ({comps.Count}): {string.Join(", ", comps.Select(c => c.name).OrderBy(s => s, StringComparer.Ordinal))}");
+    var inspected = new Poe2Live(reader, 0).InspectItem(item, identified: true);
+    if (inspected is not null)
+        Console.WriteLine($"  Live Gear Inspection: ilvl={inspected.ItemLevel?.ToString() ?? "unread"}, sockets={inspected.SocketCount?.ToString() ?? "unread"}, implicit={inspected.Affixes.Count(a => a.Kind == Poe2Live.AffixKind.Implicit)}, explicit={inspected.Affixes.Count(a => a.Kind == Poe2Live.AffixKind.Explicit)}, enchant={inspected.Affixes.Count(a => a.Kind == Poe2Live.AffixKind.Enchant)}");
 
     // ── Base component probe: locate the rendered BASE-TYPE NAME ("Greater Orb of Augmentation"). Walk the
     //    component's first qwords; for each canonical pointer, try (a) a direct UTF-16 string, and (b) one
@@ -3860,6 +3878,7 @@ static int RunMonolith(ProcessHandle process, MemoryReader reader)
             : m.AnchorIdx >= 0 ? $"anchor={catalog.RuneName(m.AnchorIdx)} (idx {m.AnchorIdx}) @ hole {m.AnchorPos + 1}"
             : "anchor decode FAILED";
         Console.WriteLine($"   ✓ N={m.HoleCount} holes   {kind}   collected={m.Collected}");
+        if (m.AnchorIdx < 0 && !m.IsUnique) DumpMonolithAnchor(reader, device);
 
         var offers = catalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
         Console.WriteLine($"   offers {offers.Count} recipe(s):");
@@ -3867,6 +3886,45 @@ static int RunMonolith(ProcessHandle process, MemoryReader reader)
             Console.WriteLine($"     size{o.Size} x{o.Count,-2} {(string.IsNullOrEmpty(o.Name) ? "(" + o.Description + ")" : o.Name),-34} [{o.Runes}]");
     }
     return 0;
+}
+
+// PR #24: report the raw anchor/table evidence when an update invalidates rune decoding.
+static void DumpMonolithAnchor(MemoryReader reader, nint device)
+{
+    var sm = ResolveComponentAddr(reader, device, "StateMachine");
+    if (sm == 0) return;
+    var first = SafePtr(reader, sm + Poe2.StateMachine.ListenerVec);
+    var last = SafePtr(reader, sm + Poe2.StateMachine.ListenerVec + 8);
+    var bytes = (long)last - first;
+    if (first == 0 || bytes <= 0 || bytes % 8 != 0 || bytes / 8 > 256) return;
+
+    for (var i = 0; i < bytes / 8; i++)
+    {
+        var node = SafePtr(reader, first + i * 8);
+        var sub = node == 0 ? 0 : SafePtr(reader, node);
+        if (sub == 0) continue;
+        var station = sub - Poe2.RuneStation.ListenerSub;
+        if (SafePtr(reader, station + Poe2.RuneStation.Owner) != device) continue;
+
+        var row = SafePtr(reader, station + Poe2.RuneStation.AnchorRef);
+        var holder = SafePtr(reader, station + Poe2.RuneStation.AnchorHolder);
+        var vector = holder == 0 ? 0 : SafePtr(reader, holder + Poe2.RuneStation.TableVectorPtr);
+        var name = row == 0 ? 0 : SafePtr(reader, row + Poe2.RuneStation.RowNamePtr);
+        var runeName = name == 0 ? "" : reader.ReadStringUtf16(name, 64);
+        Console.WriteLine($"   [diag] station=0x{station:X} row=0x{row:X} holder=0x{holder:X} name='{runeName}'");
+        if (reader.TryReadStruct<int>(station + Poe2.RuneStation.AnchorPos, out var pos))
+            Console.WriteLine($"   [diag] raw anchor position={pos}");
+        if (vector == 0 || !reader.TryReadStruct<StdVector>(vector, out var table)) return;
+
+        var span = (long)table.Last - table.First;
+        var delta = (long)row - table.First;
+        Console.WriteLine($"   [diag] table=0x{table.First:X}..0x{table.Last:X} span={span} delta={delta}");
+        if (row != 0 && span > 0 && delta >= 0 && delta < span)
+            for (var stride = 0x30; stride <= 0x180; stride += 4)
+                if (span % stride == 0 && span / stride is >= 20 and <= 80 && delta % stride == 0)
+                    Console.WriteLine($"   [diag] candidate stride=0x{stride:X} rows={span / stride} index={delta / stride}");
+        return;
+    }
 }
 
 // ── Rune-dump: identify the in-world event object near the player ─────────────────────────────────
@@ -4778,7 +4836,7 @@ static int RunItemHover(ProcessHandle process, MemoryReader reader, int secs)
     var uiRoot = SafePtr(reader, igs + Poe2.InGameState.UiRoot);
     if (uiRoot == 0) { Console.Error.WriteLine("no UiRoot."); return 1; }
 
-    const int SlotItemOff = 0x4F8; // item-slot UiElement → item entity (flask bar / ritual tiles)
+    const int SlotItemOff = Poe2.Ritual.TileSlotItem; // validated item-slot UiElement → item entity
     const uint VisMask = 1u << Poe2.UiElement.FlagVisibleBit;
 
     // Resolve a qword to a Metadata/Items entity — directly, or via one dereference.
@@ -4879,7 +4937,7 @@ static int RunItemHover(ProcessHandle process, MemoryReader reader, int secs)
                     var q = (nint)BitConverter.ToInt64(sbody, o);
                     if (AsItem(q) is { } di) lineB = $"sub+0x{o:X} → item 0x{di.item:X}  {Identity(di.item)}";
                     else if (q != 0 && SafePtr(reader, q + SlotItemOff) is var sd && sd != 0 && ResolveComponentAddr(reader, sd, "RenderItem") != 0)
-                        lineB = $"sub+0x{o:X} → elem 0x{q:X}(+0x4F8)→ 0x{sd:X}  {Identity(sd)}";
+                        lineB = $"sub+0x{o:X} → elem 0x{q:X}(+0x{SlotItemOff:X})→ 0x{sd:X}  {Identity(sd)}";
                 }
         }
 
@@ -7227,14 +7285,19 @@ static int RunAtlasGraph(ProcessHandle process, MemoryReader reader)
     if (igs == 0) { Console.Error.WriteLine("no chain (in game?)."); return 1; }
     Console.WriteLine("ATLAS GRAPH PROBE — grid coords + connection graph (GameHelper2 structures)\n=========================================================================");
 
-    var (vt, canvas, nodes) = FindAtlasNodeClass(reader, igs);
+    // The largest icon population can be scenery. Prefer the runtime grid-based detector.
+    var atlasNodes = new Poe2Atlas(reader).ReadNodes(igs);
+    var (vt, canvas, nodes) = atlasNodes.Count > 0
+        ? (SafePtr(reader, atlasNodes[0].Element), SafePtr(reader, atlasNodes[0].Element + Poe2.UiElement.Parent),
+            atlasNodes.Select(n => n.Element).ToList())
+        : FindAtlasNodeClass(reader, igs);
     if (vt == 0 || nodes.Count < 50) { Console.Error.WriteLine($"FAIL: atlas-node class not found ({nodes.Count} instances). Open the Atlas MAP view, then re-run."); return 1; }
     Console.WriteLine($"[0] node class 0x{vt:X}  canvas 0x{canvas:X}  ({nodes.Count} node instances)\n");
     var sample = nodes.Take(800).ToList();
 
     // ── [1] GRID COORDINATES — scan node element +0x300..+0x360 for an (int32,int32) pair that is small
     //        (|v|≤512), finite, and highly distinct per node (a real grid coord), then report best off. ──
-    Console.WriteLine("[1] GRID COORDINATE field (expect GH2 +0x320):");
+    Console.WriteLine("[1] GRID COORDINATE field (signed X,Y):");
     (int off, int score, int distinct, int inRange, int minX, int maxX, int minY, int maxY) bestGrid = (-1, 0, 0, 0, 0, 0, 0, 0);
     for (var o = 0x300; o <= 0x35C; o += 4)
     {
@@ -7254,7 +7317,7 @@ static int RunAtlasGraph(ProcessHandle process, MemoryReader reader)
     }
     var gridOff = bestGrid.off;
     if (gridOff < 0) Console.WriteLine("    ⚠ no grid-coord-like (int,int) field found in +0x300..+0x360.");
-    else Console.WriteLine($"    {(gridOff == 0x320 ? "PASS" : "⚠ DRIFT")}  grid coords @ +0x{gridOff:X3}  (GH2=+0x320)  {bestGrid.distinct} distinct, {bestGrid.inRange}/{sample.Count} in-range, X[{bestGrid.minX}..{bestGrid.maxX}] Y[{bestGrid.minY}..{bestGrid.maxY}]");
+    else Console.WriteLine($"    {(gridOff == Poe2.AtlasNode.GridPos ? "PASS" : "⚠ DRIFT")}  grid coords @ +0x{gridOff:X3}  (configured=+0x{Poe2.AtlasNode.GridPos:X})  {bestGrid.distinct} distinct, {bestGrid.inRange}/{sample.Count} in-range, X[{bestGrid.minX}..{bestGrid.maxX}] Y[{bestGrid.minY}..{bestGrid.maxY}]");
 
     // Build the grid-position set (used to validate connection edges below).
     var gridSet = new HashSet<(int, int)>();
@@ -7268,7 +7331,7 @@ static int RunAtlasGraph(ProcessHandle process, MemoryReader reader)
 
     // ── [2] CONNECTION GRAPH — scan the canvas (and the atlas panel ancestors) for a StdVector whose
     //        elements are edges {int; Tuple2D<int> src; Tuple2D<int> dst} with src+dst in the grid set. ──
-    Console.WriteLine("[2] CONNECTION edge vector (expect GH2 panel +0x5A8, edge stride 20 = {int,src,dst}):");
+    Console.WriteLine("[2] CONNECTION edge vector (edge stride 20 = {int,src,dst}):");
     // Candidate containers: the canvas + a few ancestors (GH2's "atlas" element may be an ancestor of
     // the canvas that actually parents the node children).
     var containers = new List<(string label, nint addr)> { ("canvas", canvas) };
@@ -7300,7 +7363,7 @@ static int RunAtlasGraph(ProcessHandle process, MemoryReader reader)
                     if (!reader.TryReadStruct<int>(e + 12, out var dx) || !reader.TryReadStruct<int>(e + 16, out var dy)) continue;
                     if (gridSet.Contains((sx, sy)) && gridSet.Contains((dx, dy))) valid++;
                 }
-                if (valid > bestConn.valid && valid >= tested / 2)
+                if (valid * 100 / tested > bestConn.valid && valid >= tested / 2)
                     bestConn = (label, o, stride, count, valid * 100 / Math.Max(1, tested));
             }
         }
@@ -7308,8 +7371,8 @@ static int RunAtlasGraph(ProcessHandle process, MemoryReader reader)
     if (bestConn.off < 0) Console.WriteLine("    ⚠ no edge vector found whose endpoints land on grid positions. (Grid offset wrong, or connections live elsewhere.)");
     else
     {
-        var on5A8 = bestConn.who == "canvas" && bestConn.off == 0x5A8;
-        Console.WriteLine($"    {(on5A8 ? "PASS" : "⚠ DRIFT")}  edges @ {bestConn.who}+0x{bestConn.off:X3}  stride {bestConn.stride}  (GH2=canvas+0x5A8 stride 20)");
+        var matchesLayout = bestConn.who == "canvas" && bestConn.off == Poe2.AtlasGraph.ConnectionsVec && bestConn.stride == Poe2.AtlasGraph.EdgeStride;
+        Console.WriteLine($"    {(matchesLayout ? "PASS" : "⚠ DRIFT")}  edges @ {bestConn.who}+0x{bestConn.off:X3}  stride {bestConn.stride}  (configured=canvas+0x{Poe2.AtlasGraph.ConnectionsVec:X} stride {Poe2.AtlasGraph.EdgeStride})");
         Console.WriteLine($"    {bestConn.edges} edges, {bestConn.valid}% of sampled endpoints land on real grid positions");
         // Build adjacency from the discovered vector and report degree stats — a real atlas graph is
         // sparse (most nodes 2-6 neighbours).
@@ -7330,27 +7393,7 @@ static int RunAtlasGraph(ProcessHandle process, MemoryReader reader)
     }
     Console.WriteLine();
 
-    // ── [3] node-DATA model chain (GH2: *(*(node+0x10)+0x20) → biome+0x2CE / status+0x2CF / mapId+0x2A0).
-    //        Cross-check its biome against the element's own +0x32E biome we already trust. ──
-    Console.WriteLine("[3] node-DATA model chain (GH2: *(*(node+0x10)+0x20) → +0x2CE biome / +0x2CF status / +0x2A0 mapId):");
-    int dataOk = 0, biomeMatch = 0, mapIdOk = 0, tested3 = 0; string exMap = "";
-    foreach (var el in sample.Take(200))
-    {
-        tested3++;
-        var storage = SafePtr(reader, el + 0x10);
-        if (storage == 0) continue;
-        var data = SafePtr(reader, storage + 0x20);
-        if (data == 0) continue;
-        dataOk++;
-        reader.TryReadStruct<byte>(el + 0x32E, out var elemBiome);          // trusted element biome
-        reader.TryReadStruct<byte>(data + 0x2CE, out var dataBiome);
-        if (elemBiome == dataBiome) biomeMatch++;
-        var wrap = SafePtr(reader, data + 0x2A0);
-        if (wrap != 0) { var hdr = SafePtr(reader, wrap); if (hdr != 0) { var buf = SafePtr(reader, hdr); var s = buf != 0 ? reader.ReadStringUtf16(buf, 64) : ""; if (s.StartsWith("Map", StringComparison.Ordinal)) { mapIdOk++; if (exMap == "") exMap = s; } } }
-    }
-    Console.WriteLine($"    nodeData resolved: {dataOk}/{tested3}   biome matches element +0x32E: {biomeMatch}/{dataOk}   mapId 'Map…' read: {mapIdOk}/{dataOk}  e.g. \"{exMap}\"");
-    if (dataOk < tested3 / 2) Console.WriteLine("    ⚠ nodeData chain (*(*(node+0x10)+0x20)) mostly null — POE2Radar already reads biome/mapId DIRECTLY off the element (+0x32E / +0x300 row), so this model may be unneeded.");
-
+    Console.WriteLine($"    Resolved {atlasNodes.Count(n => n.MapCode.Length > 0)} world-area codes on the first batch.");
     Console.WriteLine("\nSUMMARY");
     Console.WriteLine($"  grid coords : {(gridOff >= 0 ? $"+0x{gridOff:X3} ({gridSet.Count} positions)" : "NOT FOUND")}");
     Console.WriteLine($"  connections : {(bestConn.off >= 0 ? $"{bestConn.who}+0x{bestConn.off:X3} stride {bestConn.stride} ({bestConn.edges} edges)" : "NOT FOUND")}");
@@ -8441,16 +8484,16 @@ static int RunVitals(ProcessHandle process, MemoryReader reader)
     if (life == 0) { Console.Error.WriteLine("Could not resolve Life component."); return 1; }
     Console.WriteLine($"LocalPlayer 0x{lp:X}  Life 0x{life:X}");
 
-    void Show(string label, int off)
+    void Show(string label, int off, bool allowEmpty = false)
     {
         var ok = reader.TryReadStruct<VitalStruct>(life + off, out var v);
-        var valid = ok && v.LooksValid();
-        Console.WriteLine($"  configured {label,-12} @0x{off:X3} -> {(ok ? $"{v.Current}/{v.Max} reservedFlat={v.ReservedFlat} reservedFrac={v.ReservedFraction} regen={v.Regen:F2}" : "<unreadable>")}  {(valid ? "VALID" : "invalid")}");
+        var status = ok && v.LooksValid() ? "VALID" : ok && allowEmpty && v.IsEmpty ? "empty pool" : "invalid";
+        Console.WriteLine($"  configured {label,-12} @0x{off:X3} -> {(ok ? $"{v.Current}/{v.Max} reservedFlat={v.ReservedFlat} reservedFrac={v.ReservedFraction} regen={v.Regen:F2}" : "<unreadable>")}  {status}");
     }
     Console.WriteLine("Configured table offsets (Poe2.Life):");
     Show("Health", Poe2.Life.Health);
     Show("Mana", Poe2.Life.Mana);
-    Show("EnergyShield", Poe2.Life.EnergyShield);
+    Show("EnergyShield", Poe2.Life.EnergyShield, allowEmpty: true);
 
     Console.WriteLine("All valid VitalStructs in the component (offset-ascending — 1st=Health, then decoys/Mana/ES):");
     for (var off = 0x80; off <= 0x400;)

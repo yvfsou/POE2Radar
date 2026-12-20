@@ -40,26 +40,27 @@ public static class Poe2
     public static class InGameState
     {
         public const int AreaInstanceData = 0x290; // 1.0 Steam: area pointer on the state interface (+0x2A0 on its owner)
-        public const int UiRoot           = 0x308; // 1.0 Steam candidate: in-game UI getter; validate map subtree
+        public const int UiRoot           = 0x308; // Steam 27464856: World, map and currency panels
         public const int Camera           = 0x328; // 1.0 Steam candidate: camera controller; validate projection separately
-        public const int WorldData        = 0x310; // (GH2-drift) → WorldData (area name + camera) — TBD
-        public const int UiRootStructPtr  = 0x340; // (GH2-drift) reads 0 here — TBD
+        public const int WorldData        = Camera;
+        public const int UiRootStructPtr  = UiRoot;
     }
 
     public static class UiRootStruct
     {
-        public const int UiRootPtr = 0x5A8; // (GH2)
-        public const int GameUiPtr = 0xBF0; // (GH2)
+        public const int UiRootPtr = 0xB8; // parent of GameUi
     }
 
-    /// <summary>Per-area container for metadata, player, entity maps, and terrain.</summary>
+    /// <summary>AreaInstance owns a row reference and its WorldAreas.dat file holder.</summary>
     public static class AreaInstance
     {
+        public const int AreaGraphs = 0x4D8; // ✓ Steam 27491293: validated Shoreline Hideout room graph (PR #15)
+        public const int WorldAreasFile   = 0x0B0;
         public const int AreaInfoPtr      = 0x0A8;  // 1.0 Steam: row pointer consumed by the area transition logger
         public const int LocalPlayers     = 0x5D0;  // 1.0 Steam: vector of local-player entities; first inline entry at +0x5E8
         public const int ServerDataPtr    = 0x5C8;  // 1.0 Steam: server-data accessors read this field
-        public const int AwakeEntities    = 0x750;  // 1.0 Steam candidate: first entity-tree sentinel
-        public const int SleepingEntities = 0x760;  // 1.0 Steam candidate: second entity-tree sentinel
+        public const int AwakeEntities    = 0x750;  // Steam 27464856: awake entities, including the local player
+        public const int SleepingEntities = 0x760;  // ✓ Steam 27491293: 2445 nodes, 256/256 sampled keys match entity IDs
         public const int TerrainMetadata  = 0x940;  // 1.0 Steam: inline terrain constructor; grid vectors retain 0xD0..0x118
         public const int CurrentAreaLevel = 0x0CC;  // 1.0 Steam: byte read by the "Generating level" log
         public const int InstanceSequence = 0x8E0;  // 1.0 Steam: incrementing client counter copied by the area constructor
@@ -73,6 +74,9 @@ public static class Poe2
     /// </summary>
     public static class AreaInfo
     {
+        public const int WorldAreaStride = 0x2E0;
+        public const int FileName = 0x08;
+        public const int Table = 0x28;
         public const int Code = 0x00; // ✓ → UTF-16 area code (e.g. "P3_3")
         public const int Name = 0x08; // ✓ → UTF-16 display name (e.g. "Glacial Tarn")
     }
@@ -197,7 +201,9 @@ public static class Poe2
         public const int HoleCount   = 0x38; // ✓ int N — the authoritative recipe hole count ("slots")
         public const int AnchorPos   = 0x3c; // ✓ int — anchor hole index (0-based)
         public const int ListenerSub = 0xA0; // ✓ listener node ptr = station + 0xA0 (2026-06-25 patch shifted +0x08, was 0x98; re-validated live: N=4 Tidal @ hole 3)
-        public const int RuneStride  = 0x68; // ✓ Expedition2Runes row stride (anchorIdx = (rowPtr-base)/stride). 2026-06-25 patch: 0x6c→0x68 (re-validated: delta 0x5B0/0x68 = 14 = Tidal)
+        public const int RuneStride  = 0x7C; // 1.0 Steam 27464856: 34 rows × 124 bytes (PR #24)
+        public const int RowNamePtr = 0x00; // Expedition2Runes row → UTF-16 rune name (PR #19)
+        public const int TableVectorPtr = 0x28; // AnchorHolder → StdVector of rune rows
         public const int RuneCount   = 34;   // ✓ Expedition2Runes rows 0..33
     }
 
@@ -256,6 +262,7 @@ public static class Poe2
     /// sub-struct is at +0x00, so rarity = +0x94). Enum 0=Normal,1=Magic,2=Rare,3=Unique.</summary>
     public static class ModsComponent
     {
+        public const int ItemLevel = 0x240; // ✓ Steam 27491293: body armour 80, Gothic Quarterstaff 25
         public const int Rarity = 0x94;     // ✓ int (0=Normal,1=Magic,2=Rare,3=Unique)
         public const int Identified = 0x90; // ✓ int — 1 = identified, 0 = unidentified. Validated live
                                             // 2026-06-12 by diffing an identified unique (Earthbound=1) vs
@@ -327,6 +334,8 @@ public static class Poe2
     public static class SocketsComponent
     {
         public const int Owner          = 0x08; // ComponentHeader.EntityPtr
+        public const int SocketTypes    = 0x18; // ✓ Steam 27491293: inline int[6]; one-socket armour and staff
+        public const int MaxSocketSlots = 6;
         public const int SocketedItems  = 0x30; // ⚠ first socketed item entity ptr (then +0x38, …)
     }
 
@@ -372,13 +381,20 @@ public static class Poe2
         public const int IsBoss = 0x27; // ⚠ INVALID — pointer high-byte, 0 even for a Unique boss; use Rarity
     }
 
-    /// <summary>Targetable component (name confirmed live: "Targetable"). ⚠ The fork's field offsets
-    /// did NOT validate: +0x18 read a constant 144 (0x90) across every monster (2026-06-03), so it is
-    /// NOT the IsTargetable bool. Offsets need rediscovery.</summary>
+    /// <summary>Shrine component (name confirmed live: "Shrine"). Diffed live on
+    /// <c>Metadata/Shrines/Shrine</c> before vs. after clicking: <c>+0x24</c> flipped <c>0→1</c>
+    /// (and <c>+0x20</c> populated with the claimant ID).</summary>
+    public static class ShrineComponent
+    {
+        public const int IsUsed = 0x24; // ✓ byte — 0 = available, 1 = consumed (live diffed 2026-12-18)
+    }
+
+    /// <summary>Targetable component (name confirmed live: "Targetable"). Diffed live on
+    /// <c>Metadata/Shrines/Shrine</c> before vs. after clicking: only <c>+0x69</c> flipped (<c>1→0</c>).</summary>
     public static class Targetable
     {
         public const int Attackable   = 0x17; // ⚠ unconfirmed (read 0); likely wrong
-        public const int IsTargetable = 0x18; // ⚠ INVALID — read constant 144, not a bool; rediscover
+        public const int IsTargetable = 0x69; // ✓ byte — 1 = targetable, 0 = untargetable (live diffed 2026-12-18)
     }
 
     /// <summary>Pathfinding component (name confirmed live: "Pathfinding"). BaseSpeed PLAUSIBLE —
@@ -443,30 +459,53 @@ public static class Poe2
     public static class TgtFileStruct
     {
         public const int TgtPath = 0x08; // ✓ StdWString — full tile .tdt path (e.g. .../Feature/arena_01.tdt)
+        public const int TgtDetailPtr = 0x28; // ✓ Steam 27491293: Shoreline_Hideout.tdt short name "Hideout"
     }
 
-    // ── Map UI — GH2, not yet live-checked ──
+    public static class TgtDetailStruct
+    {
+        public const int Name = 0x00; // ✓ StdWString short tile detail name
+    }
+
+    // ✓ Steam 27491293: Shoreline Hideout graph and room descriptor resolve at these offsets.
+    public static class AreaGraph
+    {
+        public const int Stride = 0x98;
+        public const int Rooms = 0x58;
+    }
+
+    public static class AreaGraphRoom
+    {
+        public const int Stride = 0x38;
+        public const int Descriptor = 0x00;
+        public const int MinTile = 0x08;
+        public const int MaxTile = 0x10;
+        public const int DescriptorName = 0x08;
+    }
+
+    // Steam 27464856: distinct parents, confirmed by walking up from both (0,-20) elements.
+    // Runtime discovery still uses DefaultShift to avoid hardcoding this UI hierarchy.
     public static class ImportantUi
     {
-        public const int MapParentPtr = 0x738; // (GH2) from UiRoot/GameUi
+        public const int LargeMapParent = 0x9C8;
+        public const int MiniMapParent = 0x808;
     }
 
     public static class MapParent
     {
-        public const int LargeMapPtr = 0x50; // (GH2)
-        public const int MiniMapPtr  = 0x58; // (GH2)
+        public const int LargeMapPtr = 0x300;
+        public const int MiniMapPtr  = 0x28;
     }
 
     /// <summary>
-    /// MapUiElement (large map + minimap share this class/vtable). ✓ validated live: exactly two
-    /// elements carry DefaultShift=(0,-20) with Zoom=0.5. Struct shape matches GH2 (shifted +0x70):
-    /// Shift→DefaultShift = 8, DefaultShift→Zoom = 0x38.
+    /// Large and corner map elements carry the same DefaultShift signature (0,-20).
     /// </summary>
     public static class MapUiElement
     {
+        public const int Pins         = 0x308; // Steam 1.0: vector of 28-byte native map markers.
         public const int Shift        = 0x350; // ✓ StdTuple2D<float>. 2026-09-05 league patch shifted -0x18 (was 0x368).
         public const int DefaultShift = 0x358; // ✓ StdTuple2D<float> (0,-20). 2026-09-05 league patch shifted -0x18 (was 0x370).
-        public const int Zoom         = 0x390; // ✓ float (0.5 live). 2026-09-05 league patch shifted -0x18 (was 0x3A8).
+        public const int Zoom         = 0x394; // Steam 1.0: tracks the Map Zoom slider (0.5 to 1.5).
     }
 
     /// <summary>UiElement base — ✓ validated live (GH2's offsets drifted: Self 0x30→0x8, Flags 0x1B8→0x180).
@@ -514,32 +553,21 @@ public static class Poe2
         public const int NameWString = UiElement.Text;  // visible row's kid[0]: inline std::wstring "<count>x <name>" — always the generic Text field; keep it derived so it can't drift apart from it.
     }
 
-    /// <summary>The world Entity currently under the cursor — monsters, NPCs, doodads, ground items
-    /// included; <c>0</c> when nothing (or only UI) is hovered. A 3-hop pointer chain off InGameState
-    /// (community, documented for v0.5.4): <c>host = *(InGameState + <see cref="HostFromInGameState"/>)</c>
-    /// → <c>sub = *(host + <see cref="SubFromHost"/>)</c> → <c>entity = *(sub + <see cref="EntityFromSub"/>)</c>.
-    /// Verified live 2026-06-29 (Research <c>--mouseover --hunt</c>: of 504 candidate offset combos this was
-    /// the ONLY one whose resolved entity tracks the cursor) — still correct post-2026-06-25 patch (no shift).
-    /// Cheap ground-truth for "what is the user pointing at", invaluable for mapping entities/elements.</summary>
+    /// <summary>Steam 27464856. Resolved the hovered Ange NPC and cleared on moving to UI.</summary>
     public static class MouseOver
     {
-        public const int HostFromInGameState = 0x310; // ✓ → host object. 2026-09-05 league patch shifted +0x10 (was 0x300 — note the NEW UiRoot is 0x300, so a stale value here silently walks the UI root instead).
+        public const int HostFromInGameState = 0x2F0;
         public const int SubFromHost         = 0x3F0; // ✓ → sub object
         public const int EntityFromSub       = 0xA8;  // ✓ → hovered Entity (0 when nothing/UI hovered)
     }
 
-    /// <summary>The Currency Exchange panel (Kalguur market). The panel is a UI element — a direct child of
-    /// GameUi (<c>InGameState+0x300</c>) — holding TWO inline <c>std::vector</c> headers (begin/end/cap) that
-    /// each point to a heap array of stock entries. Cross-referenced 1:1 from the PoE1 ExileApi
-    /// <c>CurrencyExchangePanel</c> (PoE1 offsets 0x430/0x448; PoE2 shifted to 0x478/0x490) and validated live
-    /// 2026-06-29 (Research <c>--exchange-panel3</c>): Exalted-want/Chaos-have @ 50:1 → offered[0] Get=50 Give=1.
-    /// The panel is resolved STRUCTURALLY (scan GameUi's visible children for one with valid stock vectors at
-    /// both offsets) rather than by index — self-healing across patches. Stock vectors update their begin/end
-    /// in place as orders fill, so read them LIVE. See <see cref="Poe2CurrencyExchange"/>.</summary>
+    /// <summary>Steam 27464856. The market can have available orders with an empty reverse vector.</summary>
     public static class CurrencyExchange
     {
-        public const int WantedStockVec  = 0x478; // ✓ StdVector<StockEntry> — the "I Want" side
-        public const int OfferedStockVec = 0x490; // ✓ StdVector<StockEntry> — the "I Have" / offered side
+        public const int WantedStockVec  = 0x478; // reverse orders, optional
+        public const int OfferedStockVec = 0x490; // live tooltip: want amount, have amount, stock in want units
+        public const int RatioLabel      = 0x4A8;
+        public const int RatioLabelChild = 14;
         // StockEntry (stride 0x10): the ratio is Get/Give (derived, not stored). Last entry {0,0,n} = "< rest".
         public const int EntryStride      = 0x10;
         public const int EntryGet         = 0x0; // u16 — amount received
@@ -574,7 +602,22 @@ public static class Poe2
     /// <c>--tooltip-capture</c>): all 5 offered rewards read as full item entities with no hover needed.</summary>
     public static class Ritual
     {
-        public const int TileSlotItem = 0x4F8; // ✓ item-slot UiElement → reward item Entity (also the flask-bar slot field)
+        public const int TileSlotItem = 0x4E0; // ✓ Steam 27491293: visible inventory slots resolve actual hovered items
+        public const int AlternateTileSlotItem = 0x4F8; // previous layout; validate RenderItem before use
+    }
+
+    /// <summary>Conquerors troop portraits and packed troop table (Steam 27464856, davidgao93 fork).</summary>
+    public static class Battlefield
+    {
+        public const int TroopRow = 0x2D8;
+        public const int TroopHolder = 0x2E0;
+        public const int TroopStride = 0x136;
+        public const int TroopId = 0x000;
+        public const int TroopName = 0x01D;
+        public const int TroopProperties = 0x02D;
+        public const int TroopDescription = 0x0B5;
+        public const int TroopTags = 0x0DD;
+        public const int TroopResistances = 0x101;
     }
 
     /// <summary>Atlas map-node UiElement (a subclass with its own vtable; ~1200+ instances live in the
@@ -607,7 +650,7 @@ public static class Poe2
         public const int Biome       = 0x356;
         public const int MapNodeId   = 0x358; // node index, which can repeat across regions
         public const int Current     = 0x35C; // set on the Atlas node showing the player marker
-        public const int ContentVec  = 0x350; // (community) StdVector begin (content list); End @ +0x358
+        public const int ContentVec  = 0x388; // Steam 27464856: pairs of 32-bit stat IDs and values
 
         /// <summary>Alternate node-DATA model (GameHelper2): <c>*(*(node+0x10)+0x20)</c> → a struct with
         /// biome <c>+0x2CE</c> / status byte <c>+0x2CF</c> (bit0 accessible, bit1 completed) / mapId at
@@ -625,17 +668,12 @@ public static class Poe2
         public const int DataMapId   = 0x290;  // ✓ live 2026-09-05 — ptr chain → UTF-16 "MapXxx" (the ROLLED map). 2026-09-05: was 0x2A0.  // ptr chain → UTF-16 "MapXxx"
     }
 
-    /// <summary>Atlas CONNECTION GRAPH (✓ live 2026-06-08, GameHelper2-sourced). The node canvas (the
-    /// parent holding the most node-class children — POE2Radar's detected <c>_nodeCanvas</c>) carries a
-    /// <c>StdVector</c> of edges at <c>+0x5A8</c>. Each edge is 20 bytes: <c>{ int unknown; StdTuple2D&lt;int&gt;
-    /// source; StdTuple2D&lt;int&gt; target }</c> — source @ +0x04, target @ +0x0C, both in node grid
-    /// coords (<see cref="AtlasNode.GridPos"/>). Live: 291 edges, 100% endpoints on real grid positions,
-    /// avg degree 2.9 / max 5 (a real sparse atlas graph). This is what enables "route from the player's
-    /// current node to a target node in the fewest hops" (A* over the graph, per GH2's FindShortestPathAStar).
-    /// Re-discover after a patch with <c>POE2Radar.Research --atlas-graph</c>.</summary>
+    /// <summary>Steam 27464856. Validated all 1,007 source/target pairs against the live node grids.</summary>
     public static class AtlasGraph
     {
-        public const int ConnectionsVec = 0x5E8; // Steam 1.0 canvas StdVector<edge>; end at +0x5F0
+        public const int ConnectionsVec = 0x5F8;
+        public const int StandaloneConnectionsVec = 0x5F0;
+        public const int EarlierConnectionsVec = 0x5E8;
         public const int EdgeStride     = 20;
         public const int EdgeSourceOff  = 0x04;  // StdTuple2D<int>
         public const int EdgeTargetOff  = 0x0C;  // StdTuple2D<int>
@@ -666,5 +704,22 @@ public static class Poe2
         public const int FromUiRoot   = 0x7D8; // *(UiRoot + 0x7D8) → tracker container
         public const int WorldTracker = 0x630; // + 0x630 → world hover tracker
         public const int HoveredEntity = 0x18; // + 0x18 → hovered entity/element
+    }
+
+    /// <summary>Animated component — holds the spawned animated object entity (e.g. ExpeditionMarker's
+    /// elitemarker.ao / ChestCurrency.ao). ✓ validated live 2026-12-18 in Frigid Bluffs Logbook.</summary>
+    public static class Animated
+    {
+        public const int BaseAnimatedEntity = 0x288; // ✓ → Entity whose EntityDetails.Name is the .ao path
+    }
+
+    /// <summary>Classic Expedition (Detonator / Remnants / Markers / Logbooks) HUD and base geometry.
+    /// ✓ validated live 2026-12-18 in Frigid Bluffs Logbook (19 explosives).</summary>
+    public static class Expedition
+    {
+        public const int MapInfoUiChildIndex = 6;    // ✓ UiRoot[6] — area info & map mods list
+        public const int HudUiChildIndex     = 103;  // ✓ UiRoot[102..103] — HUD container (shifts ±1 with active league UI; scanned dynamically)
+        public const float BaseRadiusGrid    = 30f;  // base explosive blast radius in grid cells
+        public const float BaseRangeGrid     = 87f;  // base explosive placement range in grid cells
     }
 }
