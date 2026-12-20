@@ -69,6 +69,12 @@ static partial class ConsoleQuickEdit
 
     public static void Disable()
     {
+        if (!OperatingSystem.IsWindows()) return;   // Linux: no Win32 console (QuickEdit is a conhost thing)
+        DisableWin32();
+    }
+
+    private static void DisableWin32()
+    {
         var handle = GetStdHandle(StdInputHandle);
         if (handle != 0 && handle != -1 && GetConsoleMode(handle, out var mode) && (mode & QuickEdit) != 0)
             SetConsoleMode(handle, (mode & ~QuickEdit) | ExtendedFlags);

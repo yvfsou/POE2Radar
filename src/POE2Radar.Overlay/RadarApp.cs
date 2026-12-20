@@ -4,9 +4,9 @@ using NumVec2 = System.Numerics.Vector2;
 using POE2Radar.Core;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Items;
 #if !LINUX
 using POE2Radar.Overlay.Input;
-using POE2Radar.Overlay.Items;
 using POE2Radar.Overlay.Native;
 #endif
 using POE2Radar.Overlay.Navigation;
@@ -2237,7 +2237,7 @@ public sealed class RadarApp : IDisposable
 
         var expKey = ExpeditionSettings.CalculateHotkeyVk(_settings.Expedition.CalculateHotkey);
         var pressed = expKey != 0 && Down(expKey);
-        if (pressed && _expHotkeyDown != expKey && _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd &&
+        if (pressed && _expHotkeyDown != expKey && _gameHwnd != 0 && PlatformServices.Current.GetForegroundWindow() == _gameHwnd &&
             _settings.Expedition.Enabled && _expSnap.HasEncounter && !_expSnap.Detonated)
             _ = StartExpeditionSearch();
         _expHotkeyDown = pressed ? expKey : 0;
