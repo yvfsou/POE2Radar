@@ -39,15 +39,19 @@ namespace Vortice.DCommon
 
 namespace Vortice.DirectWrite
 {
-    public enum FontWeight { Normal = 400, Bold = 700 }
+    public enum FontWeight { Normal = 400, SemiBold = 600, Bold = 700 }
     public enum FontStyle { Normal, Oblique, Italic }
     public enum FontStretch { Normal = 5 }
+    public enum TextAlignment { Leading, Trailing, Center }
+    public enum ParagraphAlignment { Near, Far, Center }
 
     public sealed class IDWriteTextFormat : IDisposable
     {
         public SKFont Font { get; }
         /// <summary>Baseline offset from the top of the layout box, as a fraction of the font size.</summary>
         public float Ascent { get; }
+        public TextAlignment TextAlignment { get; set; }
+        public ParagraphAlignment ParagraphAlignment { get; set; }
         internal IDWriteTextFormat(SKFont f) { Font = f; Ascent = -f.Metrics.Ascent; }
         public void Dispose() => Font.Dispose();
     }
@@ -64,7 +68,7 @@ namespace Vortice.DirectWrite
             SKTypeface? tf = null;
             foreach (var name in new[] { family }.Concat(Preferred))
             {
-                var t = SKTypeface.FromFamilyName(name, w == FontWeight.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
+                var t = SKTypeface.FromFamilyName(name, (SKFontStyleWeight)(int)w, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
                 if (t != null && t.FamilyName.Equals(name, StringComparison.OrdinalIgnoreCase)) { tf = t; break; }
                 t?.Dispose();
             }
@@ -199,7 +203,20 @@ namespace Vortice.Direct2D1
             var clip = (opt & DrawTextOptions.Clip) != 0;
             if (clip) { _canvas.Save(); _canvas.ClipRect(new SKRect(layout.Left, layout.Top, layout.Right, layout.Bottom)); }
             _paint.Style = SKPaintStyle.Fill; _paint.Color = b.Sk;
-            _canvas.DrawText(text, layout.X, layout.Y + tf.Ascent + 1f, SKTextAlign.Left, tf.Font, _paint);
+            var (x, align) = tf.TextAlignment switch
+            {
+                TextAlignment.Center => (layout.X + layout.Width * 0.5f, SKTextAlign.Center),
+                TextAlignment.Trailing => (layout.Right, SKTextAlign.Right),
+                _ => (layout.X, SKTextAlign.Left),
+            };
+            var slack = layout.Height - (tf.Ascent + tf.Font.Metrics.Descent);
+            var y = tf.ParagraphAlignment switch
+            {
+                ParagraphAlignment.Center => layout.Y + slack * 0.5f + tf.Ascent,
+                ParagraphAlignment.Far => layout.Y + slack + tf.Ascent,
+                _ => layout.Y + tf.Ascent + 1f,
+            };
+            _canvas.DrawText(text, x, y, align, tf.Font, _paint);
             if (clip) _canvas.Restore();
         }
 
