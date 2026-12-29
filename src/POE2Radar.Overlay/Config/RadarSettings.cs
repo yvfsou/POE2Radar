@@ -535,6 +535,8 @@ public sealed record ExpeditionSettings
     public bool ShowPathOnMap { get; set; } = true;
     public bool ShowWarningRemnants { get; set; } = true;
     public bool HideNavPathsInExpedition { get; set; }
+    /// <summary>Plan without the hotkey, and replan while targets are still being discovered, until the first explosive is placed.</summary>
+    public bool AutoCalculate { get; set; } = true;
     public string CalculateHotkey { get; set; } = "F5";
 
     // Reserve F6–F12 for the established radar controls and the in-game settings panel.
@@ -643,6 +645,7 @@ public sealed class GroundItemSettings
     public bool Enabled { get; set; } = true;
     public bool UseCurrencyPriceTiers { get; set; }
     public double HighlightMinEx { get; set; } = 10.0;   // border/emphasis when value ≥ this many Exalted
+    public double TopValueEx { get; set; } = 100.0;      // drops, rewards and monoliths at/above this: large orange marker (0 = off)
     // Per-bucket value FLOORS (Exalted): a drop is labelled only if its value clears the floor for its
     // bucket. Uniques / Currency / everything-else are tuned separately because their value scales differ.
     public double UniqueMinEx { get; set; } = 5.0;       // uniques floor

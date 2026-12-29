@@ -263,6 +263,12 @@ public sealed class Poe2Expedition
             CounterVerified: remaining >= 0);
     }
 
+    /// <summary>Whether a monolith is spent. The MinimapIcon completed flag alone is not enough: it is also set
+    /// on monoliths still showing the active icon before detonation (live 2026-12-29, map and Logbook), and they
+    /// switch to the deactivated icon once done. Fall back to the flag only when the icon can't be read.</summary>
+    public static bool MonolithCollected(bool iconComplete, string? iconId) =>
+        iconComplete && (iconId is null or "Expedition2RemnantDeactivated");
+
     public static TargetKind? ClassifyMarker(string subMeta)
     {
         if (string.IsNullOrEmpty(subMeta)) return null;

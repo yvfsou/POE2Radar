@@ -353,6 +353,17 @@ var monoSnap = expSnap with
 var solvedMono = ExpeditionPlanner.SolveAsync(monoSnap, null, expCfg).GetAwaiter().GetResult();
 Check(solvedMono.TotalWarningsHit == 0 && solvedMono.TotalMonolithEx >= 220.0,
     "High-value far Monolith (222 ex) pulls multi-explosive chain to capture it");
+// Active monoliths can carry the icon's completed flag before anything was claimed; it must not hide them.
+Check(!Poe2Expedition.MonolithCollected(true, "Expedition2RemnantActive"), "Active monolith stays visible despite the completed flag");
+Check(!Poe2Expedition.MonolithCollected(true, "LootFilterLargePurpleDiamond"), "Loot-highlighted monolith stays visible");
+Check(!Poe2Expedition.MonolithCollected(false, "Expedition2RemnantDeactivated") && !Poe2Expedition.MonolithCollected(false, null), "Unflagged monolith stays visible");
+Check(Poe2Expedition.MonolithCollected(true, "Expedition2RemnantDeactivated"), "Deactivated monolith is spent");
+Check(Poe2Expedition.MonolithCollected(true, null), "Unreadable icon falls back to the completed flag");
+var revalued = monoSnap with { Targets = [..expSnap.Targets, monoSnap.Targets[^1] with { ValueEx = 5 }] };
+Check(ExpeditionPlanner.InputSignature(monoSnap) == ExpeditionPlanner.InputSignature(monoSnap with { Targets = monoSnap.Targets.Reverse().ToArray() }) &&
+    ExpeditionPlanner.InputSignature(monoSnap) != ExpeditionPlanner.InputSignature(expSnap) &&
+    ExpeditionPlanner.InputSignature(monoSnap) != ExpeditionPlanner.InputSignature(revalued),
+    "Automatic planning reruns only when the encounter's targets or values change");
 var blockedTerrain = new Poe2Live.TerrainData(new byte[300 * 300], 300, 300);
 var blockedExp = ExpeditionPlanner.SolveAsync(expSnap, blockedTerrain, expCfg).GetAwaiter().GetResult();
 Check(blockedExp.Steps.Count == 0, "Impossible terrain never produces a fabricated placement");

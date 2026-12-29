@@ -84,6 +84,7 @@ public sealed partial class OverlayRenderer : IDisposable
         _bPath     = rt.CreateSolidColorBrush(PathPalette[0]);
         _bStyle    = rt.CreateSolidColorBrush(ColText);
         _tf = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f, "en-us");
+        _tfTop = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, TopFont, "en-us");
         _atlasIcons = new AtlasIconCache();   // decode embedded atlas content PNGs once (#5)
         _ready = true;
     }
@@ -545,6 +546,12 @@ public sealed partial class OverlayRenderer : IDisposable
             var sy = (0.5f - cy/cw/2f) * H;
             if (sx < 0 || sx > W || sy < 0 || sy > H) continue;
 
+            if (it.Color == TopValue.Color)
+            {
+                var top = it.ShowName ? $"{it.Name} · {it.Value}" : it.Value;
+                DrawTopLabel(rt, top, sx - (top.Length * TopFont * 0.55f + 12f) * 0.5f, sy);
+                continue;
+            }
             if (it.ShowName)
             {
                 // UNIDENTIFIED unique: two stacked lines — resolved NAME over VALUE — on a backing panel
@@ -725,6 +732,7 @@ public sealed partial class OverlayRenderer : IDisposable
         {
             var lx = t.X + t.W + gap;             // just past the tag's right edge
             var cy = t.Y + t.H * 0.5f;            // vertically centered on the tag
+            if (t.Color == TopValue.Color) { DrawTopLabel(rt, t.Value, lx, cy); continue; }
             var boxW = MathF.Max(40f, 7.5f * (t.Value.Length + 1));
             var box = new Vortice.RawRectF(lx, cy - boxH * 0.5f, lx + boxW, cy + boxH * 0.5f);
             rt.FillRectangle(box, _bPanel!);
@@ -789,6 +797,52 @@ public sealed partial class OverlayRenderer : IDisposable
     private static Color4 ColorFromU(uint u)
         => new(((u >> 16) & 0xFF) / 255f, ((u >> 8) & 0xFF) / 255f, (u & 0xFF) / 255f, ((u >> 24) & 0xFF) / 255f);
 
+    private const float TopFont = 20f;
+    private IDWriteTextFormat? _tfTop;
+
+    /// <summary>A large orange top-value label on a dark panel, left-aligned at <paramref name="x"/> and centred on <paramref name="cy"/>.</summary>
+    private void DrawTopLabel(ID2D1RenderTarget rt, string text, float x, float cy)
+    {
+        var w = text.Length * TopFont * 0.55f + 12f;   // Consolas advance
+        const float h = TopFont + 8f;
+        var box = new Vortice.RawRectF(x, cy - h * 0.5f, x + w, cy + h * 0.5f);
+        rt.FillRectangle(box, _bPanel!);
+        _bStyle!.Color = ColorFromU(TopValue.Color);
+        rt.DrawRectangle(box, _bStyle, 2.5f);
+        rt.DrawText(text, _tfTop!, new Rect(x + 6f, box.Top + 2f, w, h), _bStyle, DrawTextOptions.None);
+    }
+
+    /// <summary>Top-value drops and monoliths, drawn after everything else on the map so nothing covers them.</summary>
+    private void DrawTopValues(ID2D1RenderTarget rt, RenderContext ctx, NumVec2 player, NumVec2 center, float scale)
+    {
+        void Mark(NumVec2 grid, string label)
+        {
+            var p = Project(grid, player, center, scale);
+            _bStyle!.Color = ColorFromU(TopValue.Color);
+            rt.DrawEllipse(new Ellipse(p, 16f, 16f), _bStyle, 4f);
+            DrawIcon(rt, "diamond", p, 9f, _bStyle, filled: true);
+            DrawTopLabel(rt, label, p.X + 22f, p.Y);
+        }
+        foreach (var m in ctx.Monoliths ?? [])
+            if (m.Color == TopValue.Color) Mark(new NumVec2(m.Grid.X, m.Grid.Y), $"{m.BestEx:F0}ex · {m.BestName}");
+        foreach (var d in ctx.MapLoot ?? [])
+            if (d.Color == TopValue.Color) Mark(d.Grid, d.Label);
+    }
+
+    /// <summary>Priced ground drops on the large map: a diamond plus "value · name", gold at/above the highlight value.</summary>
+    private void DrawMapLoot(ID2D1RenderTarget rt, RenderContext ctx, NumVec2 player, NumVec2 center, float scale)
+    {
+        if (ctx.MapLoot is not { Count: > 0 } drops) return;
+        foreach (var d in drops)
+        {
+            if (d.Color == TopValue.Color) continue;   // DrawTopValues
+            var p = Project(d.Grid, player, center, scale);
+            _bStyle!.Color = d.Color != 0 ? ColorFromU(d.Color) : ColorFromU(d.Highlight ? 0xFFFFD24Du : 0xFFFFFFFFu);
+            DrawIcon(rt, "diamond", p, d.Highlight ? 7f : 5f, _bStyle, filled: true);
+            rt.DrawText(d.Label, _tf!, new Rect(p.X + 10f, p.Y - 8f, 340f, 17f), _bStyle, DrawTextOptions.Clip);
+        }
+    }
+
     /// <summary>Runeshape-monolith map markers: a value-coloured ring with the hole count N inside, and a
     /// "{best} ex · {reward}" label to the right. Drawn on the big map (grid → screen via the same
     /// projection as entity dots / landmarks). Augments the generic POI dot with the monolith's value.</summary>
@@ -797,6 +851,7 @@ public sealed partial class OverlayRenderer : IDisposable
         if (ctx.Monoliths is not { Count: > 0 } monos) return;
         foreach (var m in monos)
         {
+            if (m.Color == TopValue.Color) continue;   // DrawTopValues
             var p = Project(new NumVec2(m.Grid.X, m.Grid.Y), player, center, scale);
             _bStyle!.Color = ColorFromU(m.Color);
             rt.DrawEllipse(new Ellipse(p, 9f, 9f), _bStyle, 2.4f);          // value-coloured ring
@@ -1443,8 +1498,11 @@ public sealed partial class OverlayRenderer : IDisposable
         // Runeshape monoliths: value-coloured ring + N badge + value/reward label.
         DrawMonoliths(rt, ctx, player, center, scale);
 
+        DrawMapLoot(rt, ctx, player, center, scale);
+
         // Classic Expedition explosive placement rings, pathing polyline, and red X warning remnants.
         DrawExpeditionMap(rt, ctx, player, center, scale);
+        DrawTopValues(rt, ctx, player, center, scale);
 
         // Player blip on top (toggleable — some prefer no self-marker).
         if (ctx.ShowPlayerBlip)
@@ -1624,6 +1682,7 @@ public sealed partial class OverlayRenderer : IDisposable
         foreach (var geo in _geoCache.Values.Where(g => g is not null).Distinct()) geo!.Dispose();
         _geoCache.Clear();
         _tf?.Dispose();
+        _tfTop?.Dispose();
         DisposeTrialText();
         _terrain?.Dispose();
         _atlasIcons?.Dispose();

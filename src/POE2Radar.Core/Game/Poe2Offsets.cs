@@ -62,7 +62,7 @@ public static class Poe2
         public const int AwakeEntities    = 0x750;  // Steam 27464856: awake entities, including the local player
         public const int SleepingEntities = 0x760;  // ✓ Steam 27491293: 2445 nodes, 256/256 sampled keys match entity IDs
         public const int TerrainMetadata  = 0x940;  // 1.0 Steam: inline terrain constructor; grid vectors retain 0xD0..0x118
-        public const int CurrentAreaLevel = 0x0CC;  // 1.0 Steam: byte read by the "Generating level" log
+        public const int CurrentAreaLevel = 0x0D0;  // 2026-12-29: read 65 where Client.txt logged level 65 (+0xCC now reads 0)
         public const int InstanceSequence = 0x8E0;  // 1.0 Steam: incrementing client counter copied by the area constructor
     }
 

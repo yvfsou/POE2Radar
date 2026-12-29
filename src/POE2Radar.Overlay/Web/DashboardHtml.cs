@@ -581,6 +581,8 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-exp="showWarningRemnants"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Hide A* nav lines in Grand Expeditions<small>keeps monolith reward values visible without path clutter</small></div>
               <label class="sw"><input type="checkbox" data-exp="hideNavPathsInExpedition"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Calculate automatically<small>plans on arrival and updates until the first explosive is placed</small></div>
+              <label class="sw"><input type="checkbox" data-exp="autoCalculate"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Calculate path hotkey<small>starts the read-only explosive planner during an active Expedition</small></div>
               <select class="numin" style="width:100px" data-exps="calculateHotkey">
                 <option value="None">None</option><option value="F1">F1</option><option value="F2">F2</option>
@@ -811,6 +813,8 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="0.1" min="0" data-gi="otherMinEx"></div>
             <div class="row"><div class="rl">Highlight threshold<small>border/emphasis at or above this value (Ex)</small></div>
               <input class="numin" type="number" step="1" min="0" data-gi="highlightMinEx"></div>
+            <div class="row"><div class="rl">Top value<small>large orange marker for drops and monoliths at or above this (Ex, 0 = off)</small></div>
+              <input class="numin" type="number" step="10" min="0" data-gi="topValueEx"></div>
             <div class="row"><div class="rl">Currency-relative price colours<small>gray, green, yellow, cyan and magenta using Chaos and Divine exchange rates</small></div>
               <label class="sw"><input type="checkbox" data-gi="useCurrencyPriceTiers"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl hint-row">Unidentified uniques reveal their NAME + value; everything else (identified uniques, currency, runes, essences, …) shows the value only.</div></div>

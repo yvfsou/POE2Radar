@@ -241,6 +241,19 @@ public static class ExpeditionPlanner
         return list;
     }
 
+    /// <summary>Order-independent fingerprint of what a route depends on, so automatic planning reruns only
+    /// when targets, remnant mods, monolith values, blast geometry or the explosive count change.</summary>
+    public static int InputSignature(Poe2Expedition.Snapshot snap)
+    {
+        var sum = 0;
+        foreach (var t in snap.Targets)
+            sum = unchecked(sum + HashCode.Combine((int)t.Kind, (int)t.Grid.X, (int)t.Grid.Y, Math.Round(t.ValueEx)));
+        foreach (var r in snap.Remnants)
+            sum = unchecked(sum + HashCode.Combine(r.Id, (int)r.Grid.X, (int)r.Grid.Y, r.Mods.Count));
+        return HashCode.Combine(sum, snap.Targets.Count, snap.Remnants.Count, snap.TotalExplosives,
+            snap.AutoRadiusGrid, snap.AutoRangeGrid);
+    }
+
     private static Env BuildEnv(
         Poe2Expedition.Snapshot snap,
         Poe2Live.TerrainData? terrain,

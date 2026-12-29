@@ -124,6 +124,9 @@ public sealed class RadarApp : IDisposable
     private long _nextExpeditionRead;
     private Poe2Live.TerrainData? _expTerrain;
     private ExpeditionSettings? _expSettings;
+    // World thread: automatic planning waits for the scanned targets to settle, then runs once per distinct input.
+    private int _expAutoSeen, _expAutoPlanned;
+    private long _expAutoStableSince;
 
     // ── Ritual tribute-shop priced-reward labels: same lock-free published-record idiom. Built on the world
     //    thread (read the 5 reward tiles' item entities + price each), drawn by the render thread on each tile.
@@ -225,7 +228,8 @@ public sealed class RadarApp : IDisposable
         IReadOnlyList<SelectedPath> SelectedPaths,
         IReadOnlyList<LegendEntry> Legend,
         IReadOnlyList<string> SelectedSnapshot,
-        CampaignMapMarkers? CampaignMarkers = null)
+        CampaignMapMarkers? CampaignMarkers = null,
+        IReadOnlyList<MapLoot>? MapLoot = null)
     {
         public static readonly WorldSnapshot Empty = new(
             false, 0, 0, "", 0, Array.Empty<Poe2Live.EntityDot>(), Array.Empty<Poe2Live.Landmark>(), null,
@@ -1089,7 +1093,7 @@ public sealed class RadarApp : IDisposable
     /// station chain, compute the rewards it will offer (<see cref="RuneMonolithCatalog"/>, level-gated),
     /// price each via the PriceBook, and publish a value-coloured <see cref="MonolithRender"/> bundle. Works
     /// area-wide and BEFORE the panel is opened (the station persists out of the network bubble).</summary>
-    private void UpdateMonoliths(nint areaInstance, int areaLevel, uint areaHash)
+    private void UpdateMonoliths(int areaLevel, uint areaHash)
     {
         var cfg = _settings.Monoliths;
         if (!cfg.Enabled || !_priceBook.IsLoaded || !_monoCatalog.IsLoaded)
@@ -1104,7 +1108,8 @@ public sealed class RadarApp : IDisposable
             if (e.Metadata.IndexOf("Expedition2Encounter", StringComparison.OrdinalIgnoreCase) < 0) continue;
             var m = _live.ReadMonolith(e.Address);
             if (!m.Resolved) continue;
-            if (cfg.HideCollected && m.Collected) continue;
+            var collected = Poe2Expedition.MonolithCollected(m.Collected, e.MinimapIconId);
+            if (cfg.HideCollected && collected) continue;
 
             var offers = _monoCatalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
             var rewards = new List<MonolithReward>(offers.Count);
@@ -1122,7 +1127,7 @@ public sealed class RadarApp : IDisposable
 
             var anchor = m.IsUnique ? "Unique" : m.AnchorIdx >= 0 ? _monoCatalog.RuneName(m.AnchorIdx) : "?";
             markers.Add(new MonolithMarker(
-                e.Grid, m.HoleCount, m.IsUnique, m.Collected, anchor, best, bestName,
+                e.Grid, m.HoleCount, m.IsUnique, collected, anchor, best, bestName,
                 ValueTierColor(best, fallback: MonolithColor(best, cfg.HighlightMinEx)), rewards));
         }
         _monoRender = new MonolithRender(areaHash, markers);
@@ -1140,6 +1145,7 @@ public sealed class RadarApp : IDisposable
 
     private uint ValueTierColor(double ex, bool thin = false, uint fallback = 0)
     {
+        if (_settings.GroundItems.TopValueEx > 0 && ex >= _settings.GroundItems.TopValueEx && !thin) return TopValue.Color;
         if (!_settings.GroundItems.UseCurrencyPriceTiers) return fallback;
         var color = Pricing.PriceTierColors.Color(ex, _priceBook.ExPerChaos, _priceBook.ExPerDivine, thin);
         return color != 0 ? color : fallback;
@@ -1340,6 +1346,7 @@ public sealed class RadarApp : IDisposable
             HpBarTargets: hpTargets,
             TerrainStyle: _settings.Terrain,
             ItemLabels: itemLabels,
+            MapLoot: worldFresh ? snap.MapLoot : null,
             Resolve: _resolveEntity,
             ResolveTile: _resolveTileDraw,
             AtlasOpen: ar.Open,
@@ -1558,7 +1565,7 @@ public sealed class RadarApp : IDisposable
 
         // Runeshape monolith rewards — resolve each in-world monolith device + price its offered rewards
         // (area-wide, before the panel is opened). Publishes its own _monoRender bundle.
-        UpdateMonoliths(areaInstance, areaLevel, areaHash);
+        UpdateMonoliths(areaLevel, areaHash);
 
 
         // Rebuild the unified navigation-target list (tiles + entity POIs) for this tick.
@@ -1589,7 +1596,7 @@ public sealed class RadarApp : IDisposable
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
-            _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _legend, _selectedSnapshot, campaignMarkers);
+            _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _legend, _selectedSnapshot, campaignMarkers, BuildMapLoot());
     }
 
     /// <summary>
@@ -1875,6 +1882,26 @@ public sealed class RadarApp : IDisposable
             }
             RebuildExpeditionOverlay(snap, plan);
         }
+        AutoPlanExpedition(cfg, snap, now);
+    }
+
+    // World thread. Start a search once the inputs have been stable for a moment; a manual stop/clear sticks
+    // until they change. ExpeditionStartBlock refuses once an explosive is down, which freezes the route.
+    private void AutoPlanExpedition(ExpeditionSettings cfg, Poe2Expedition.Snapshot snap, long now)
+    {
+        if (!cfg.AutoCalculate || !snap.HasEncounter || snap.Detonated) return;
+        var signature = HashCode.Combine(ExpeditionPlanner.InputSignature(snap),
+            System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(cfg));   // edited settings replace the record
+        if (signature != _expAutoSeen)
+        {
+            _expAutoSeen = signature;
+            _expAutoStableSince = now;
+            return;
+        }
+        if (signature == _expAutoPlanned || now - _expAutoStableSince < 1500 || snap.Targets.Count == 0) return;
+        lock (_expLock) if (ExpeditionStartBlock() != null) return;
+        _ = StartExpeditionSearch();
+        _expAutoPlanned = signature;
     }
 
     // World-thread only: discard the old area's read cache and cancel its asynchronous suggestions.
@@ -1891,6 +1918,7 @@ public sealed class RadarApp : IDisposable
         _expedition.Reset();
         _expArea = 0;
         _expAreaHash = 0;
+        _expAutoSeen = _expAutoPlanned = 0;
         _nextExpeditionRead = 0;
     }
 
@@ -2164,13 +2192,7 @@ public sealed class RadarApp : IDisposable
             // other priced drop (currency/runes/essences/identified uniques) is drawn on its loot tag in
             // UpdateLootTags instead, so skip it here to avoid a double label.
             if (cfg.AnchorValuesToTags && !(isUnique && !e.ItemIdentified)) continue;
-            var lookup = isUnique
-                ? _priceBook.TryByArt(e.ItemArt, e.ItemName)
-                : (e.ItemName is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
-            if (lookup is not { } pr) continue;
-            var group = CategoryGroup(pr.Category);
-            if (!enabled.Contains(group)) continue;                 // category group toggled off
-            if (pr.Exalted < GroundFloor(group)) continue;          // below this bucket's value floor (Unique/Currency/Other)
+            if (PriceDrop(e, enabled) is not { } pr) continue;
             if (!_live.TryBarComponents(e.Address, out var render, out _)) continue;
             // Reveal the NAME only for an UNIDENTIFIED unique (the game's tag hides it). Everything else —
             // identified uniques, currency, runes, essences, … — draws a value-only chip over the drop.
@@ -2184,6 +2206,37 @@ public sealed class RadarApp : IDisposable
                 Color: ValueTierColor(pr.Exalted, thin)));
         }
         return labels;
+    }
+
+    /// <summary>Price one ground drop, or null when unknown, in a disabled category or below its value floor.</summary>
+    private Pricing.PriceResult? PriceDrop(in Poe2Live.EntityDot e, HashSet<string> enabled)
+    {
+        var lookup = e.Rarity == Poe2Live.Rarity.Unique
+            ? _priceBook.TryByArt(e.ItemArt, e.ItemName)
+            : (e.ItemName is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
+        if (lookup is not { } pr) return null;
+        var group = CategoryGroup(pr.Category);
+        return enabled.Contains(group) && pr.Exalted >= GroundFloor(group) ? pr : null;
+    }
+
+    /// <summary>Every priced drop with a known position, for the large map (same toggle, categories and floors
+    /// as the ground labels). Some drops report no world position; those can't be placed and are skipped.</summary>
+    private List<MapLoot> BuildMapLoot()
+    {
+        var loot = new List<MapLoot>();
+        var cfg = _settings.GroundItems;
+        if (!cfg.Enabled || !_priceBook.IsLoaded || cfg.Categories is not { Count: > 0 } categories) return loot;
+        var enabled = new HashSet<string>(categories, StringComparer.OrdinalIgnoreCase);
+        foreach (var e in _entities)
+        {
+            if (e.ItemArt is not { Length: > 0 } && e.ItemName is not { Length: > 0 }) continue;
+            if (e.Grid.X < 1f && e.Grid.Y < 1f) continue;
+            if (PriceDrop(e, enabled) is not { } pr) continue;
+            var thin = pr.LowConfidence(cfg.MinQuantity);
+            loot.Add(new MapLoot(e.Grid, $"{_priceBook.Format(pr.Exalted)}{(thin ? " ?" : "")} · {pr.Name}",
+                pr.Exalted >= cfg.HighlightMinEx && !thin, ValueTierColor(pr.Exalted, thin)));
+        }
+        return loot;
     }
 
     /// <summary>Map a PriceBook category (the poe.ninja overview TYPE string — "Currency", "UniqueWeapons",
