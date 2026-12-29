@@ -1189,6 +1189,7 @@ public sealed class ApiServer : IDisposable
             e.ShowPathInWorld = Bool(root, "showPathInWorld", e.ShowPathInWorld);
             e.ShowPathOnMap = Bool(root, "showPathOnMap", e.ShowPathOnMap);
             e.ShowWarningRemnants = Bool(root, "showWarningRemnants", e.ShowWarningRemnants);
+            e.ShowTrail = Bool(root, "showTrail", e.ShowTrail);
             e.HideNavPathsInExpedition = Bool(root, "hideNavPathsInExpedition", e.HideNavPathsInExpedition);
             e.AutoCalculate = Bool(root, "autoCalculate", e.AutoCalculate);
             if (root.TryGetProperty("calculateHotkey", out var hotkey) && hotkey.ValueKind == JsonValueKind.String)

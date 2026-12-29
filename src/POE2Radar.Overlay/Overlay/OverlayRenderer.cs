@@ -797,6 +797,34 @@ public sealed partial class OverlayRenderer : IDisposable
     private static Color4 ColorFromU(uint u)
         => new(((u >> 16) & 0xFF) / 255f, ((u >> 8) & 0xFF) / 255f, (u & 0xFF) / 255f, ((u >> 24) & 0xFF) / 255f);
 
+    /// <summary>The placed explosive chain: yellow while pending, thick magenta once blown up, and a numbered ring
+    /// on the next explosive to go off.</summary>
+    private void DrawExpeditionTrail(ID2D1RenderTarget rt, RenderContext ctx, NumVec2 player, NumVec2 center, float scale)
+    {
+        if (ctx.Expedition is not { Trail.Count: > 0 } exp) return;
+        var done = ColorFromU(0xFFFF4DF0u);
+        var pending = ColorFromU(0xFFFFE94Du);
+        var next = -1;
+        for (var i = 0; i < exp.Trail.Count; i++)
+        {
+            var t = exp.Trail[i];
+            if (!t.Exploded && next < 0) next = i;
+            var from = Project(t.Parent >= 0 ? exp.Trail[t.Parent].Grid : exp.DetonatorGrid, player, center, scale);
+            var to = Project(t.Grid, player, center, scale);
+            var width = t.Exploded ? 4f : 2f;
+            _bStyle!.Color = TrialDark;
+            rt.DrawLine(from, to, _bStyle, width + 2.5f);
+            _bStyle.Color = t.Exploded ? done : pending;
+            rt.DrawLine(from, to, _bStyle, width);
+            rt.FillEllipse(new Ellipse(to, 4f, 4f), _bStyle);
+        }
+        if (!exp.Detonated || next < 0) return;
+        var p = Project(exp.Trail[next].Grid, player, center, scale);
+        _bStyle!.Color = pending;
+        rt.DrawEllipse(new Ellipse(p, 11f, 11f), _bStyle, 3f);
+        rt.DrawText($"{next + 1}/{exp.Trail.Count}", _tfTop!, new Rect(p.X + 15f, p.Y - 13f, 120f, 26f), _bStyle, DrawTextOptions.None);
+    }
+
     private const float TopFont = 20f;
     private IDWriteTextFormat? _tfTop;
 
@@ -1502,6 +1530,7 @@ public sealed partial class OverlayRenderer : IDisposable
 
         // Classic Expedition explosive placement rings, pathing polyline, and red X warning remnants.
         DrawExpeditionMap(rt, ctx, player, center, scale);
+        DrawExpeditionTrail(rt, ctx, player, center, scale);
         DrawTopValues(rt, ctx, player, center, scale);
 
         // Player blip on top (toggleable — some prefer no self-marker).

@@ -125,6 +125,8 @@ public sealed class RadarApp : IDisposable
     private Poe2Live.TerrainData? _expTerrain;
     private ExpeditionSettings? _expSettings;
     // World thread: automatic planning waits for the scanned targets to settle, then runs once per distinct input.
+    private readonly ExpeditionTrail _expTrail = new();                       // world thread
+    private IReadOnlyList<ExpeditionTrail.Point> _expTrailPoints = [];        // world thread
     private int _expAutoSeen, _expAutoPlanned;
     private long _expAutoStableSince;
 
@@ -1839,6 +1841,12 @@ public sealed class RadarApp : IDisposable
             : null;
 
         var snap = _expedition.Read(_live, inGameState, areaInstance, areaCode, _entities, monoInputs);
+        if (snap.HasEncounter)
+            // The detonator's completed flag is brief, so an explosive only counts as taken back when the counter went up.
+            _expTrailPoints = _expTrail.Update(
+                !snap.Detonated && snap.CounterVerified && snap.RemainingExplosives + _expTrailPoints.Count > snap.TotalExplosives, snap.DetonatorGrid, snap.AutoRangeGrid, _worldPlayer,
+                _entities.Where(e => e.Grid.X > 1f && e.Metadata.EndsWith("/ExpeditionExplosive", StringComparison.Ordinal))
+                    .Select(e => (e.Id, e.Grid)));
         ExpeditionPlanner.PlanResult? plan;
         lock (_expLock)
         {
@@ -1916,6 +1924,8 @@ public sealed class RadarApp : IDisposable
             _expSettings = null;
         }
         _expedition.Reset();
+        _expTrail.Reset();
+        _expTrailPoints = [];
         _expArea = 0;
         _expAreaHash = 0;
         _expAutoSeen = _expAutoPlanned = 0;
@@ -1925,7 +1935,9 @@ public sealed class RadarApp : IDisposable
     private void RebuildExpeditionOverlay(Poe2Expedition.Snapshot snap, ExpeditionPlanner.PlanResult? plan)
     {
         var cfg = _settings.Expedition;
-        if (!cfg.Enabled || !snap.HasEncounter || snap.Detonated) { _expOverlay = null; return; }
+        IReadOnlyList<ExpeditionTrail.Point> trail = cfg.ShowTrail ? _expTrailPoints : [];
+        if (!cfg.Enabled || !snap.HasEncounter || (snap.Detonated && trail.Count == 0)) { _expOverlay = null; return; }
+        if (snap.Detonated) snap = snap with { Remnants = [], PlacedExplosives = [] };   // only the trail still matters
 
         var radiusGrid = cfg.RadiusOverrideGrid > 1f ? cfg.RadiusOverrideGrid : snap.AutoRadiusGrid;
         var radiusWorld = radiusGrid * Poe2.WorldToGridRatio;
@@ -1947,7 +1959,7 @@ public sealed class RadarApp : IDisposable
             }).ToArray()
             : Array.Empty<ExpeditionStepMark>();
 
-        if (steps.Length == 0 && snap.PlacedExplosives.Count == 0 && (!cfg.ShowWarningRemnants || warnings.Length == 0))
+        if (steps.Length == 0 && trail.Count == 0 && snap.PlacedExplosives.Count == 0 && (!cfg.ShowWarningRemnants || warnings.Length == 0))
         {
             _expOverlay = null;
             return;
@@ -1970,7 +1982,9 @@ public sealed class RadarApp : IDisposable
             cfg.PlannedCircleColor,
             cfg.PlacedCircleColor,
             cfg.WorldPathColor,
-            cfg.MapPathColor);
+            cfg.MapPathColor,
+            trail,
+            snap.Detonated || trail.Any(t => t.Exploded));
     }
 
     private object HandleExpeditionAction(string action)
@@ -2112,6 +2126,8 @@ public sealed class RadarApp : IDisposable
             autoExplosives = snap.TotalExplosives,
             remainingExplosives = snap.RemainingExplosives,
             placedExplosives = snap.PlacedExplosives.Count,
+            trailCount = _expOverlay?.Trail.Count ?? 0,
+            trailExploded = _expOverlay?.Trail.Count(t => t.Exploded) ?? 0,
             radiusBonusPct = snap.RadiusBonusPct,
             rangeBonusPct = snap.RangeBonusPct,
             radiusGrid = cfg.RadiusOverrideGrid > 1f ? cfg.RadiusOverrideGrid : snap.AutoRadiusGrid,

@@ -142,7 +142,9 @@ public sealed record ExpeditionOverlayData(
     string PlannedCircleColor,
     string PlacedCircleColor,
     string WorldPathColor,
-    string MapPathColor);
+    string MapPathColor,
+    IReadOnlyList<ExpeditionTrail.Point> Trail,
+    bool Detonated);
 
 /// <summary>What the PoE2 renderer needs each frame. Built fresh by <see cref="RadarApp"/>.</summary>
 public sealed record RenderContext(

@@ -577,6 +577,8 @@ internal static class DashboardHtml
               <span class="trow-ctl"><input type="color" class="i-color" data-expc="worldPathColor"><label class="sw"><input type="checkbox" data-exp="showPathInWorld"><span class="track"></span><span class="knob"></span></label></span></div>
             <div class="row"><div class="rl">Pathing on large map</div>
               <span class="trow-ctl"><input type="color" class="i-color" data-expc="mapPathColor"><label class="sw"><input type="checkbox" data-exp="showPathOnMap"><span class="track"></span><span class="knob"></span></label></span></div>
+            <div class="row"><div class="rl">Detonation trail on large map<small>links your placed explosives; turns magenta as they blow up</small></div>
+              <label class="sw"><input type="checkbox" data-exp="showTrail"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Red X on bricking remnants<small>shows why the path curves away</small></div>
               <label class="sw"><input type="checkbox" data-exp="showWarningRemnants"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Hide A* nav lines in Grand Expeditions<small>keeps monolith reward values visible without path clutter</small></div>

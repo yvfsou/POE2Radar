@@ -359,6 +359,30 @@ Check(!Poe2Expedition.MonolithCollected(true, "LootFilterLargePurpleDiamond"), "
 Check(!Poe2Expedition.MonolithCollected(false, "Expedition2RemnantDeactivated") && !Poe2Expedition.MonolithCollected(false, null), "Unflagged monolith stays visible");
 Check(Poe2Expedition.MonolithCollected(true, "Expedition2RemnantDeactivated"), "Deactivated monolith is spent");
 Check(Poe2Expedition.MonolithCollected(true, null), "Unreadable icon falls back to the completed flag");
+// Detonation trail: explosives vanish both when they blow up and when the player is far away.
+{
+    var trail = new ExpeditionTrail();
+    (uint, System.Numerics.Vector2) a = (10, new(180, 100)), b = (12, new(260, 100)), c = (15, new(340, 100)), d = (20, new(180, 180));
+    IReadOnlyList<ExpeditionTrail.Point> Tick(bool det, float x, params (uint, System.Numerics.Vector2)[] visible) =>
+        trail.Update(!det, new(100, 100), 87f, new(x, 100), visible);
+    string Done(IReadOnlyList<ExpeditionTrail.Point> p) => string.Concat(p.Select(q => q.Exploded ? 'x' : '.'));
+    Tick(false, 340, c, b, a);
+    var points = Tick(false, 340, c, b, a, d);
+    Check(points.Select(q => q.Id).SequenceEqual([10u, 12u, 15u, 20u]) && points.Select(q => q.Parent).SequenceEqual([-1, 0, 1, 0]),
+        "Trail follows placement order and branches to the nearest link");
+    Tick(false, 180, a, b); points = Tick(false, 180, a, b);
+    Check(points.Count == 3 && Done(points) == "...", "Explosive picked back up nearby leaves the trail; a distant one stays");
+    Tick(true, 100, a); points = Tick(true, 100, a);
+    Check(Done(points) == "...", "Distant explosives are not assumed to have blown up");
+    points = Tick(true, 180, b);
+    Check(Done(points) == "...", "One missed read is not an explosion");
+    points = Tick(true, 180, b);
+    Check(Done(points) == "x..", "A nearby explosive that vanished after detonation blew up");
+    Tick(true, 400); points = Tick(true, 400);
+    Check(Done(points) == "xxx", "An explosion implies every earlier link blew up");
+    trail.Reset();
+    Check(Tick(false, 100).Count == 0, "Reset forgets the trail");
+}
 var revalued = monoSnap with { Targets = [..expSnap.Targets, monoSnap.Targets[^1] with { ValueEx = 5 }] };
 Check(ExpeditionPlanner.InputSignature(monoSnap) == ExpeditionPlanner.InputSignature(monoSnap with { Targets = monoSnap.Targets.Reverse().ToArray() }) &&
     ExpeditionPlanner.InputSignature(monoSnap) != ExpeditionPlanner.InputSignature(expSnap) &&

@@ -534,6 +534,7 @@ public sealed record ExpeditionSettings
     public bool ShowPathInWorld { get; set; } = true;
     public bool ShowPathOnMap { get; set; } = true;
     public bool ShowWarningRemnants { get; set; } = true;
+    public bool ShowTrail { get; set; } = true;   // placed chain on the large map, followed as it detonates
     public bool HideNavPathsInExpedition { get; set; }
     /// <summary>Plan without the hotkey, and replan while targets are still being discovered, until the first explosive is placed.</summary>
     public bool AutoCalculate { get; set; } = true;
